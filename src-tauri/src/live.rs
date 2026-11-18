@@ -181,47 +181,113 @@ impl LiveAlerts {
 
     /// Forgets everything the app keeps in memory about a wallet that
     /// was removed: the transactions held for its sync, and on Linux
-    /// the server ids of its notices. The notices already on screen are
-    /// the system's, and stay there.
+    /// the notices it posted, which are closed on the notification
+    /// server. On Windows and macOS nothing posted can be taken back,
+    /// and the notices already in the system's list stay there.
     pub(crate) fn forget_wallet(&self, wallet_id: &str) {
         self.announcer().forget_wallet(wallet_id);
         #[cfg(target_os = "linux")]
-        self.shown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .forget_wallet(wallet_id);
+        {
+            let closing = self
+                .shown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .forget_wallet(wallet_id);
+            if !closing.is_empty() {
+                // The server is waited for on a thread of its own.
+                tauri::async_runtime::spawn_blocking(move || {
+                    for handle in closing {
+                        handle.close();
+                    }
+                });
+            }
+        }
     }
 }
 
-/// Payments whose notice the notification server may still show, with
-/// the id the server gave it: the next notice of the same payment asks
-/// the server to replace that one. Far above what a wallet has pending
-/// at once; past it everything is forgotten, which only costs a notice
-/// shown beside the one it would have replaced.
+/// Payments whose notice the notification server may still show, and
+/// the handle of that notice: its id, which the next notice of the same
+/// payment asks the server to replace, and the means to close it. Far
+/// above what a wallet has pending at once; past it everything is
+/// forgotten, which only costs a notice shown beside the one it would
+/// have replaced, or one that stays when its wallet is removed.
 #[cfg(target_os = "linux")]
 const MAX_SHOWN: usize = 256;
 
+/// What a notice shown on the server is known by.
 #[cfg(target_os = "linux")]
-#[derive(Debug, Default)]
-pub(crate) struct Shown {
-    ids: HashMap<NoticeId, u32>,
+pub(crate) trait ServerId {
+    fn server_id(&self) -> u32;
 }
 
 #[cfg(target_os = "linux")]
-impl Shown {
-    fn server_id(&self, id: &NoticeId) -> Option<u32> {
-        self.ids.get(id).copied()
+impl ServerId for notify_rust::NotificationHandle {
+    fn server_id(&self) -> u32 {
+        self.id()
     }
+}
 
-    fn forget_wallet(&mut self, wallet_id: &str) {
-        self.ids.retain(|id, _| id.wallet_id != wallet_id);
-    }
+/// The notices of this run still on the server: one per payment, which
+/// a later notice replaces, and the lines that count the rest of a sync,
+/// each with the wallet it is about.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
+    payments: HashMap<NoticeId, H>,
+    lines: Vec<(String, H)>,
+}
 
-    fn remember(&mut self, id: NoticeId, server_id: u32) {
-        if self.ids.len() >= MAX_SHOWN && !self.ids.contains_key(&id) {
-            self.ids.clear();
+#[cfg(target_os = "linux")]
+impl<H> Default for Shown<H> {
+    fn default() -> Self {
+        Shown {
+            payments: HashMap::new(),
+            lines: Vec::new(),
         }
-        self.ids.insert(id, server_id);
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl<H: ServerId> Shown<H> {
+    fn server_id(&self, id: &NoticeId) -> Option<u32> {
+        self.payments.get(id).map(ServerId::server_id)
+    }
+
+    /// Takes the notices of a wallet out, for the caller to close.
+    fn forget_wallet(&mut self, wallet_id: &str) -> Vec<H> {
+        let mut closing = Vec::new();
+        let (gone, kept): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.payments)
+            .into_iter()
+            .partition(|(id, _)| id.wallet_id == wallet_id);
+        self.payments = kept;
+        closing.extend(gone.into_values());
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
+            .into_iter()
+            .partition(|(wallet, _)| wallet == wallet_id);
+        self.lines = kept;
+        closing.extend(gone.into_iter().map(|(_, handle)| handle));
+        closing
+    }
+
+    /// Keeps what was just shown for `notice`: a payment's under its id,
+    /// a line that names a wallet under that wallet, and nothing for the
+    /// line that names none.
+    fn remember(&mut self, id: Option<NoticeId>, wallet_id: Option<&str>, handle: H) {
+        match (id, wallet_id) {
+            (Some(id), _) => {
+                if self.payments.len() >= MAX_SHOWN && !self.payments.contains_key(&id) {
+                    self.payments.clear();
+                }
+                self.payments.insert(id, handle);
+            }
+            (None, Some(wallet_id)) => {
+                if self.lines.len() >= MAX_SHOWN {
+                    self.lines.clear();
+                }
+                self.lines.push((wallet_id.to_owned(), handle));
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -300,8 +366,8 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         if let Some(server_id) = replaces {
             notification.id(server_id);
         }
-        if let (Ok(handle), Some(id)) = (notification.show(), notice.id) {
-            shown().remember(id, handle.id());
+        if let Ok(handle) = notification.show() {
+            shown().remember(notice.id, notice.wallet_id.as_deref(), handle);
         }
     });
     Ok(())
@@ -733,26 +799,46 @@ mod tests {
         );
     }
 
-    /// The server ids of a removed wallet's notices are forgotten, the
-    /// others kept: a later notice of a payment that stays still
+    /// A notice shown on the server, as the tests know it: its id, and
+    /// whether it was closed.
+    #[cfg(target_os = "linux")]
+    #[derive(Debug, PartialEq, Eq)]
+    struct Shows(u32);
+
+    #[cfg(target_os = "linux")]
+    impl ServerId for Shows {
+        fn server_id(&self) -> u32 {
+            self.0
+        }
+    }
+
+    /// A removed wallet's notices, those of a payment and the lines that
+    /// count the rest of a sync, are handed over to be closed; the
+    /// others stay, and a later notice of a payment that stays still
     /// replaces its pending one.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_removed_wallet_leaves_no_server_id() {
-        let alerts = LiveAlerts::default();
-        let id = |wallet_id: &str| NoticeId {
+    fn a_removed_wallet_has_its_notices_closed_and_no_others() {
+        let id = |wallet_id: &str, txid: &str| NoticeId {
             wallet_id: wallet_id.to_owned(),
-            txid: "a".to_owned(),
+            txid: txid.to_owned(),
         };
-        {
-            let mut shown = alerts.shown.lock().unwrap();
-            shown.remember(id("w1"), 11);
-            shown.remember(id("w2"), 12);
-        }
-        alerts.forget_wallet("w1");
-        let shown = alerts.shown.lock().unwrap();
-        assert_eq!(shown.server_id(&id("w1")), None);
-        assert_eq!(shown.server_id(&id("w2")), Some(12));
+        let mut shown: Shown<Shows> = Shown::default();
+        shown.remember(Some(id("w1", "a")), Some("w1"), Shows(11));
+        shown.remember(Some(id("w1", "b")), Some("w1"), Shows(12));
+        shown.remember(None, Some("w1"), Shows(13));
+        shown.remember(Some(id("w2", "a")), Some("w2"), Shows(21));
+        shown.remember(None, Some("w2"), Shows(22));
+        // The line that says more is waiting names no wallet: not kept.
+        shown.remember(None, None, Shows(99));
+
+        let mut closing = shown.forget_wallet("w1");
+        closing.sort_by_key(|handle| handle.0);
+        assert_eq!(closing, vec![Shows(11), Shows(12), Shows(13)]);
+        assert_eq!(shown.server_id(&id("w1", "a")), None);
+        assert_eq!(shown.server_id(&id("w2", "a")), Some(21));
+        assert_eq!(shown.forget_wallet("w2").len(), 2);
+        assert_eq!(shown.forget_wallet("w1"), Vec::<Shows>::new());
     }
 
     /// A flood of wallet ids never grows the map without end.
@@ -899,15 +985,20 @@ mod tests {
             wallet_id: "w".to_owned(),
             txid: format!("t{i}"),
         };
-        let mut shown = Shown::default();
+        let mut shown: Shown<Shows> = Shown::default();
+        let remember = |shown: &mut Shown<Shows>, i: usize, server_id: u32| {
+            shown.remember(Some(id(i)), Some("w"), Shows(server_id));
+        };
         assert_eq!(shown.server_id(&id(0)), None);
-        shown.remember(id(0), 7);
+        remember(&mut shown, 0, 7);
         assert_eq!(shown.server_id(&id(0)), Some(7));
-        shown.remember(id(0), 9);
+        remember(&mut shown, 0, 9);
         assert_eq!(shown.server_id(&id(0)), Some(9));
         for i in 1..(MAX_SHOWN * 3) {
-            shown.remember(id(i), 1);
-            assert!(shown.ids.len() <= MAX_SHOWN);
+            remember(&mut shown, i, 1);
+            shown.remember(None, Some("w"), Shows(2));
+            assert!(shown.payments.len() <= MAX_SHOWN);
+            assert!(shown.lines.len() <= MAX_SHOWN);
         }
     }
 

@@ -69,7 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux and macOS, the data folder is closed to other accounts before the vault is written there. It used to be closed just after the vault was opened.
 - When Gerfaut cannot take a copied secret off the clipboard after its minute, it says so: "Could not clear the clipboard. Copy something else over it." It used to give up without a word.
 - A file name suggested in a save dialog no longer carries the characters that reverse the order of what is shown, which could make a file read as `report.csv` and end in `.exe`.
-- Removing a wallet now also drops what the window held for it: its page, its cached balances and transactions, the window's list of transactions sent from the Broadcast page, the state of its syncs, and on Linux the notification ids of its payments. Notifications already in the system's list stay there until you clear them.
+- Removing a wallet now also drops what the window held for it: its page, its cached balances and transactions, the window's list of transactions sent from the Broadcast page, the state of its syncs, and on Linux its notifications, which are closed. On Windows and macOS, notifications already in the system's list stay there until you clear them.
 
 ## [0.1.0] - 2026-10-21
 
