@@ -15,6 +15,7 @@
 import { describe, expect, it } from "vitest";
 import type { Unit } from "../lib/format";
 import type * as ipc from "../lib/ipc";
+import { WALLET_ICONS } from "../lib/ipc";
 import {
   Reading,
   type AnySchema,
@@ -112,16 +113,8 @@ const balanceSnapshot = object<ipc.BalanceSnapshot>("BalanceSnapshot")({
   pending_net_sats: nullable(num),
 });
 const syncStamp = object<ipc.SyncStamp>("SyncStamp")({ at: num, tip_height: num, backend: str });
-const walletIcon: Schema<ipc.WalletIconId> = literal(
-  "WalletIcon",
-  "wallet",
-  "key",
-  "shield",
-  "map_pin",
-  "snowflake",
-  "landmark",
-  "piggy_bank",
-);
+// The picker's own list, so the core's file holds it to every id, both ways.
+const walletIcon: Schema<ipc.WalletIconId> = literal("WalletIcon", ...WALLET_ICONS);
 const cachedTotals = object<ipc.WalletMeta["cached"]>("CachedTotals")({ balance: balanceSnapshot, tx_count: num });
 const walletMeta = object<ipc.WalletMeta>("WalletMeta")({
   id: str,

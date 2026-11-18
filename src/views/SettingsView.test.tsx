@@ -772,7 +772,7 @@ describe("settings sections", () => {
 
     await user.click(within(row).getByRole("button", { name: "Icon" }));
     const group = screen.getByRole("radiogroup", { name: "Icon of Cold storage" });
-    expect(within(group).getAllByRole("radio")).toHaveLength(7);
+    expect(within(group).getAllByRole("radio")).toHaveLength(32);
     const wallet = within(group).getByRole("radio", { name: "Wallet" });
     expect(wallet).toHaveAttribute("aria-checked", "true");
     expect(wallet).toHaveFocus();
@@ -802,8 +802,10 @@ describe("settings sections", () => {
     expect(trigger).toHaveFocus();
 
     await user.click(trigger);
+    // Left from the first icon wraps to the last one.
     await user.keyboard("{ArrowLeft}");
-    expect(screen.getByRole("radio", { name: "Piggy bank" })).toHaveFocus();
+    const radios = screen.getAllByRole("radio");
+    expect(radios[radios.length - 1]).toHaveFocus();
     await user.click(screen.getByRole("heading", { name: "Wallets" }));
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(calls.some((call) => call.cmd === "set_wallet_icon")).toBe(false);

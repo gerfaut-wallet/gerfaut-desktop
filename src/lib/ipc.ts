@@ -99,18 +99,9 @@ export interface SyncStamp {
   backend: string;
 }
 
-/** The glyph a wallet shows next to its name: Lucide names, one fixed
-    set shared with the mobile app. */
-export type WalletIconId =
-  | "wallet"
-  | "key"
-  | "shield"
-  | "map_pin"
-  | "snowflake"
-  | "landmark"
-  | "piggy_bank";
-
-/** Every icon, in the order the picker shows them. */
+/** Every glyph a wallet can show next to its name, in the order the
+    picker shows them: one fixed set shared with the mobile app, the
+    symbols first, then the signing devices. */
 export const WALLET_ICONS = [
   "wallet",
   "key",
@@ -119,7 +110,35 @@ export const WALLET_ICONS = [
   "snowflake",
   "landmark",
   "piggy_bank",
-] as const satisfies readonly WalletIconId[];
+  "swivel_key",
+  "slim_stick",
+  "usb_stick",
+  "two_button_device",
+  "square_touchscreen",
+  "wheel_device",
+  "pocket_screen",
+  "wide_screen_bar",
+  "curved_slate",
+  "framed_slate",
+  "keypad_bar",
+  "calculator",
+  "keyboard_device",
+  "touch_phone",
+  "air_gapped_phone",
+  "screen_card",
+  "nfc_card",
+  "chip_card",
+  "card_set",
+  "device_with_cards",
+  "nfc_paddle",
+  "fingerprint_pebble",
+  "camera_stick",
+  "joystick_board",
+  "scanner_board",
+] as const;
+
+/** The glyph a wallet shows, as the core stores it. */
+export type WalletIconId = (typeof WALLET_ICONS)[number];
 
 export interface WalletMeta {
   id: string;
