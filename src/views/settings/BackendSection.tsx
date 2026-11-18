@@ -191,10 +191,13 @@ export function BackendSection({
   // value chosen, and the note under the card goes with it: at the
   // first other choice, Automatic included.
   const retired = settings.retired_servers?.[network];
+  const storedId = current.type === "public_esplora" ? (current.server ?? "") : "";
   const retiredChosen =
     retired !== undefined &&
     kind === "public_esplora" &&
-    !chosen;
+    storedId !== "" &&
+    publicServer === storedId &&
+    !known;
 
   /** What the form describes right now. The switch goes with every
       custom server, in the form the core stores: there while on, left
@@ -333,7 +336,7 @@ export function BackendSection({
           id="public-server"
           label="Public server"
           className="max-w-md"
-          value={chosen}
+          value={retiredChosen ? publicServer : chosen}
           onChange={(server) => {
             setPublicServer(server);
             clearRefusal();
@@ -344,6 +347,16 @@ export function BackendSection({
               label: "Automatic",
               hint: "Every public Esplora instance, tried in turn",
             },
+            ...(retiredChosen
+              ? [
+                  {
+                    value: publicServer,
+                    label: retired,
+                    hint: "No longer offered",
+                    disabled: true,
+                  },
+                ]
+              : []),
             ...(servers.data ?? []).map((server) => ({
               value: server.id,
               label: server.label,
