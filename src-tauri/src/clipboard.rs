@@ -105,21 +105,35 @@ struct Held {
     generation: u64,
 }
 
+/// Opens a connection to the clipboard.
+type Open = Box<dyn Fn() -> Result<Box<dyn Board>, String> + Send + Sync>;
+
 /// The sensitive copies of this run.
-#[derive(Default)]
 pub(crate) struct SensitiveClipboard {
     held: Mutex<Held>,
+    open: Open,
+}
+
+impl Default for SensitiveClipboard {
+    fn default() -> Self {
+        SensitiveClipboard {
+            held: Mutex::default(),
+            open: Box::new(|| {
+                let board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+                Ok(Box::new(SystemBoard(board)))
+            }),
+        }
+    }
 }
 
 impl SensitiveClipboard {
-    /// A clipboard on a board of the test's making.
+    /// A clipboard whose connections are the test's making: the first
+    /// is opened at the first copy, as in the app.
     #[cfg(test)]
-    fn on(board: Box<dyn Board>) -> Self {
+    fn opening(open: impl Fn() -> Result<Box<dyn Board>, String> + Send + Sync + 'static) -> Self {
         SensitiveClipboard {
-            held: Mutex::new(Held {
-                board: Some(board),
-                ..Held::default()
-            }),
+            held: Mutex::default(),
+            open: Box::new(open),
         }
     }
 
@@ -128,8 +142,7 @@ impl SensitiveClipboard {
     pub(crate) fn copy(&self, text: &str) -> Result<u64, String> {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         if held.board.is_none() {
-            let board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-            held.board = Some(Box::new(SystemBoard(board)));
+            held.board = Some((self.open)()?);
         }
         let board = held.board.as_mut().expect("opened just above");
         if let Err(error) = board.put_secret(text) {
@@ -151,20 +164,30 @@ impl SensitiveClipboard {
         if held.generation != generation {
             return Expiry::LeftAlone;
         }
-        Self::clear_if_ours(&mut held)
+        self.clear_if_ours(&mut held)
     }
 
     /// The app is closing: a copy still on the clipboard leaves with it.
     pub(crate) fn expire_now(&self) {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = Self::clear_if_ours(&mut held);
+        let _ = self.clear_if_ours(&mut held);
     }
 
-    fn clear_if_ours(held: &mut Held) -> Expiry {
-        let Some(copied) = held.copied.as_deref() else {
+    fn clear_if_ours(&self, held: &mut Held) -> Expiry {
+        if held.copied.is_none() {
             return Expiry::LeftAlone;
-        };
-        let Some(board) = held.board.as_mut() else {
+        }
+        // A later copy that failed let go of the connection, while the
+        // earlier one may still be on the clipboard: open another to
+        // look, and to clear it. A clipboard that cannot be opened is
+        // as good as one another app holds: tried again, then said.
+        if held.board.is_none() {
+            match (self.open)() {
+                Ok(board) => held.board = Some(board),
+                Err(_) => return Expiry::Busy,
+            }
+        }
+        let (Some(copied), Some(board)) = (held.copied.as_deref(), held.board.as_mut()) else {
             return Expiry::LeftAlone;
         };
         let ours = match board.text() {
@@ -291,7 +314,11 @@ mod tests {
 
     fn fake() -> (SensitiveClipboard, FakeBoard) {
         let board = FakeBoard::default();
-        (SensitiveClipboard::on(Box::new(board.clone())), board)
+        let opened = board.clone();
+        (
+            SensitiveClipboard::opening(move || Ok(Box::new(opened.clone()))),
+            board,
+        )
     }
 
     /// A clipboard that refused a copy is let go of: the next copy opens
@@ -303,6 +330,46 @@ mod tests {
         assert!(clipboard.copy("wpkh(...)").is_err());
         assert!(clipboard.held.lock().unwrap().board.is_none());
         assert_eq!(board.holds(), None);
+    }
+
+    /// A copy that failed after one that went through must not leave
+    /// the first on the clipboard for good: the connection it let go of
+    /// is opened again for the clearing, and when it cannot be, the
+    /// answer is `Busy`, which is what sends the window its warning.
+    #[test]
+    fn a_failed_second_copy_does_not_keep_the_first_from_being_cleared() {
+        let (clipboard, board) = fake();
+        let first = clipboard.copy("wpkh(FIRST)").unwrap();
+        *board.refuses.lock().unwrap() = true;
+        assert!(clipboard.copy("wpkh(SECOND)").is_err());
+        *board.refuses.lock().unwrap() = false;
+        assert!(clipboard.held.lock().unwrap().board.is_none());
+        assert_eq!(board.holds().as_deref(), Some("wpkh(FIRST)"));
+        assert_eq!(clipboard.expire(first), Expiry::Cleared);
+        assert_eq!(board.holds(), None);
+    }
+
+    #[test]
+    fn a_clipboard_that_cannot_be_opened_for_the_clearing_is_reported() {
+        let refused = std::sync::Arc::new(Mutex::new(false));
+        let board = FakeBoard::default();
+        let (opened, no) = (board.clone(), refused.clone());
+        let clipboard = SensitiveClipboard::opening(move || {
+            if *no.lock().unwrap() {
+                Err("no connection".to_owned())
+            } else {
+                Ok(Box::new(opened.clone()))
+            }
+        });
+        let first = clipboard.copy("wpkh(FIRST)").unwrap();
+        *board.refuses.lock().unwrap() = true;
+        assert!(clipboard.copy("wpkh(SECOND)").is_err());
+        *refused.lock().unwrap() = true;
+        assert_eq!(clipboard.expire(first), Expiry::Busy);
+        // Still known as Gerfaut's: the next try finds it and clears it.
+        *refused.lock().unwrap() = false;
+        *board.refuses.lock().unwrap() = false;
+        assert_eq!(clipboard.expire(first), Expiry::Cleared);
     }
 
     #[test]
