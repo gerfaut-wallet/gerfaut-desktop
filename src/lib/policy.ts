@@ -259,6 +259,10 @@ export interface BranchStatus {
   tone: StatusTone;
   glyph: StatusGlyph;
   text: string;
+  /** The coins whose relative lock has run out and that the next block
+      opens, on a line of their own under the pill: "2 waiting for a
+      block". Null when there is none. */
+  waiting: string | null;
 }
 
 /** "1 432 blocks ≈ 10 days" when the figure is in blocks, "10 days"
@@ -280,8 +284,8 @@ function remainingTime(remaining: Remaining): string {
   return "an unknown time";
 }
 
-/** The tail of a per-coin pill whose next coin has no count yet. */
-export const NEXT_UNKNOWN = "next known after the first sync";
+/** What the "Next coin" line says of a coin that has no count yet. */
+export const NEXT_COIN_UNKNOWN = "known after the first sync";
 
 function coinsPhrase(unlocked: number, total: number): string {
   return `${groupThousands(String(unlocked))} of ${groupThousands(String(total))} coin${
@@ -296,31 +300,29 @@ export function branchStatus(branch: PolicyBranch): BranchStatus {
   const { state, tone } = branch;
   switch (state.kind) {
     case "spendable_now":
-      return { tone, glyph: "check", text: "Spendable now" };
+      return { tone, glyph: "check", text: "Spendable now", waiting: null };
     case "locked":
       // No tip to measure from: locked, for an unknown time.
-      if (!known(state.until)) return { tone, glyph: "clock", text: "Locked" };
-      return { tone, glyph: "clock", text: `In ${remainingWords(state.until)}` };
+      if (!known(state.until)) return { tone, glyph: "clock", text: "Locked", waiting: null };
+      return { tone, glyph: "clock", text: `In ${remainingWords(state.until)}`, waiting: null };
     case "per_coin": {
+      // The pill keeps to the count: how long the next coin waits is the
+      // "Next coin" line's to say, and the coins a block away have a
+      // line of their own.
       const total = state.unlocked + state.waiting + state.locked;
-      const parts = [coinsPhrase(state.unlocked, total)];
-      // Before the first sync there is no tip to count the coin from:
-      // that it waits is known, for how long is not yet.
-      if (state.next) {
-        parts.push(
-          known(state.next) ? `next in ${remainingTime(state.next)}` : NEXT_UNKNOWN,
-        );
-      }
-      if (state.waiting > 0) {
-        parts.push(`${groupThousands(String(state.waiting))} waiting for a block`);
-      }
-      // Every coin open: the check the core's tone calls for.
-      return { tone, glyph: tone === "confirmed" ? "check" : "clock", text: parts.join(" · ") };
+      return {
+        tone,
+        // Every coin open: the check the core's tone calls for.
+        glyph: tone === "confirmed" ? "check" : "clock",
+        text: coinsPhrase(state.unlocked, total),
+        waiting:
+          state.waiting > 0 ? `${groupThousands(String(state.waiting))} waiting for a block` : null,
+      };
     }
     case "no_coins":
-      return { tone, glyph: "coins", text: "No coins yet" };
+      return { tone, glyph: "coins", text: "No coins yet", waiting: null };
     case "needs_preimage":
-      return { tone, glyph: "lock", text: "Needs a secret" };
+      return { tone, glyph: "lock", text: "Needs a secret", waiting: null };
   }
 }
 
@@ -331,24 +333,30 @@ export interface Countdown {
   /** Elapsed share of the wait, 0 to 1; null for an absolute lock,
       which has no start to measure from. */
   progress: number | null;
-  /** The figures are those of the coin that opens first. */
-  perCoin: boolean;
+  /** The words of the "Next coin" line, for a relative lock, whose
+      figures are those of the coin that opens first; null for an
+      absolute lock, which has no such line. */
+  nextCoin: string | null;
 }
 
 export function countdown(branch: PolicyBranch): Countdown | null {
   const { state } = branch;
   if (state.kind === "locked") {
-    return known(state.until) ? { remaining: state.until, progress: null, perCoin: false } : null;
+    return known(state.until) ? { remaining: state.until, progress: null, nextCoin: null } : null;
   }
-  // A coin whose count is unknown has no figure to show: the pill says
-  // when it will have one.
-  if (state.kind !== "per_coin" || state.next === null || !known(state.next)) return null;
+  if (state.kind !== "per_coin" || state.next === null) return null;
+  // Before the first sync there is no tip to count the coin from: that
+  // it waits is known, for how long is not yet, and the line says when
+  // it will be. No figure, no date, no bar.
+  if (!known(state.next)) {
+    return { remaining: state.next, progress: null, nextCoin: NEXT_COIN_UNKNOWN };
+  }
   const total = relativeWait(branch);
   const progress =
     total === 0 || state.next.remaining_seconds === null
       ? null
       : Math.min(1, Math.max(0, (total - state.next.remaining_seconds) / total));
-  return { remaining: state.next, progress, perCoin: true };
+  return { remaining: state.next, progress, nextCoin: remainingWords(state.next) };
 }
 
 // --- sentences ------------------------------------------------------------

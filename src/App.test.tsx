@@ -24,6 +24,7 @@ import { useLock } from "./state/lock";
 import { useUi } from "./state/store";
 import { coreCase } from "./test/core";
 import { PREFERENCES, PRICE_TABLE, preferencesHeld } from "./test/fixtures";
+import { line } from "./test/text";
 
 // A vault opened before: the welcome tour is behind this user, so the
 // app lands on itself the way it does every other day.
@@ -779,6 +780,7 @@ beforeEach(() => {
     tourDismissed: false,
     syncTurns: {},
     syncingAll: null,
+    syncAllEnded: {},
   });
   useBackendSave.setState(useBackendSave.getInitialState());
 });
@@ -1001,7 +1003,8 @@ describe("overview", () => {
   it("states a failed sync on the dashboard instead of a silent figure", async () => {
     useUi.setState({ syncErrors: { [WALLET.id]: "mempool.space: connection timed out" } });
     renderApp();
-    expect(await screen.findByText("Sync failed")).toBeInTheDocument();
+    const page = within(await screen.findByRole("main"));
+    expect(await page.findByText("Sync failed")).toBeInTheDocument();
     expect(screen.getByText("Sync failed: showing the last known balance.")).toBeInTheDocument();
     expect(screen.getByText("mempool.space: connection timed out")).toBeInTheDocument();
   });
@@ -1010,7 +1013,8 @@ describe("overview", () => {
     const why = "sync failed via blockstream.info: timed out after 60 s";
     useUi.setState({ syncErrors: { [WALLET.id]: why } });
     renderApp();
-    expect(await screen.findByText("Sync failed")).toBeInTheDocument();
+    const page = within(await screen.findByRole("main"));
+    expect(await page.findByText("Sync failed")).toBeInTheDocument();
     // The reason sits on the card, not behind a hover. It is clamped to
     // two lines, with the whole sentence kept in the tooltip.
     const detail = screen.getByText(why);
@@ -1569,8 +1573,8 @@ describe("the sync of each wallet", () => {
     expect(useUi.getState().activeWalletId ?? WALLET.id).toBe(WALLET.id);
     // The page's own line, not the sidebar's, which owns every sync.
     const page = within(screen.getByRole("main"));
-    expect(page.queryByText(/^Syncing…/)).not.toBeInTheDocument();
-    expect(page.getByText(/^Synced .* · mempool\.space$/)).toBeInTheDocument();
+    expect(page.queryByText(line(/^Syncing…/))).not.toBeInTheDocument();
+    expect(page.getByText(line(/^Synced .* · mempool\.space$/))).toBeInTheDocument();
   });
 
   /** The core says when any sync starts and ends, the live watch's
@@ -1594,10 +1598,10 @@ describe("the sync of each wallet", () => {
     const page = within(screen.getByRole("main"));
 
     await act(() => emit("sync://state", { wallet_id: second.id, state: "syncing" }));
-    expect(page.getByText(/^Synced .* · mempool\.space$/)).toBeInTheDocument();
+    expect(page.getByText(line(/^Synced .* · mempool\.space$/))).toBeInTheDocument();
 
     await act(() => emit("sync://state", { wallet_id: WALLET.id, state: "syncing" }));
-    expect(await page.findByText(/^Syncing…/)).toBeInTheDocument();
+    expect(await page.findByText(line(/^Syncing…/))).toBeInTheDocument();
 
     await act(() =>
       emit("sync://state", {
@@ -1608,7 +1612,7 @@ describe("the sync of each wallet", () => {
         at: 1_755_000_200,
       }),
     );
-    expect(await page.findByText(/^Sync failed · showing data from/)).toBeInTheDocument();
+    expect(await page.findByText(line(/^Sync failed · showing data from/))).toBeInTheDocument();
   });
 
   /** A failure the core kept from an earlier run is said at the start,
@@ -1626,8 +1630,11 @@ describe("the sync of each wallet", () => {
       ],
     }, { events: true });
     renderApp();
-    expect(await screen.findByText("Sync failed")).toBeInTheDocument();
+    const page = within(await screen.findByRole("main"));
+    expect(await page.findByText("Sync failed")).toBeInTheDocument();
     expect(screen.getByText("Sync failed: showing the last known balance.")).toBeInTheDocument();
+    // And on every page, in the sidebar.
+    expect(sidebar().getByText("Sync failed")).toBeInTheDocument();
   });
 });
 
@@ -1702,8 +1709,12 @@ describe("policy page", () => {
     expect(
       within(recovery).getByText(/^52.560 blocks after the coin arrives ≈ 1 year$/),
     ).toBeInTheDocument();
-    const pill = within(recovery).getByText("1 of 3 coins unlocked · next in 295 days");
+    // The pill keeps to the count; the wait is the "Next coin" line's.
+    const pill = within(recovery).getByText("1 of 3 coins unlocked");
+    expect(pill).not.toHaveTextContent(/next in|waiting/);
     expect(pill.querySelector("[data-glyph='clock']")).not.toBe(null);
+    // No coin is a block from open: no line says one is.
+    expect(within(recovery).queryByText(/waiting for a block/)).not.toBeInTheDocument();
     // Far off: neutral, not amber.
     expect(pill).toHaveAttribute("data-tone", "neutral");
     // The nearest coin has waited 10 080 of 52 560 blocks: a fifth of the
@@ -3471,6 +3482,9 @@ describe("a page that could not be read", () => {
   it("says why and asks again, and the wallet comes back", async () => {
     let attempts = 0;
     walletIpc({
+      // The startup sync, once over, reads the page again itself: held,
+      // so the page stays the one the failure is said on.
+      sync_all: () => new Promise(() => {}),
       wallet_snapshot: () => {
         attempts += 1;
         return attempts === 1
@@ -4781,5 +4795,286 @@ describe("tor", () => {
     // Announced at a coarse step, English spacing, no per-second chatter.
     expect(line).toHaveTextContent(/Starting the built-in Tor… 30%$/);
     expect(line).not.toHaveTextContent("35");
+  });
+});
+
+describe("the date of the last sync", () => {
+  /** A wallet synced `minutes` ago by the real clock: these lines are
+      dated by it. Half a minute more, so a line drawn by a clock that
+      last beat a few seconds ago still reads the same minute. */
+  function syncedAgo(minutes: number, base: WalletMeta = WALLET): WalletMeta {
+    return {
+      ...base,
+      last_sync: { ...WALLET.last_sync!, at: Math.floor(Date.now() / 1000) - minutes * 60 - 30 },
+    };
+  }
+
+  function withWallets(list: WalletMeta[], overrides: Parameters<typeof walletIpc>[0] = {}) {
+    walletIpc({
+      list_wallets: () => list,
+      wallet_snapshot: (args) => {
+        const meta = list.find((wallet) => wallet.id === args.id)!;
+        return { ...SNAPSHOT, meta };
+      },
+      ...overrides,
+    });
+  }
+
+  function syncLine() {
+    return screen.getByRole("navigation", { name: "Navigation" }).querySelector<HTMLElement>(
+      "[data-sync-line]",
+    );
+  }
+
+  /** The startup sync has answered: the row is back to "Sync all". */
+  async function synced() {
+    const nav = within(await screen.findByRole("navigation", { name: "Navigation" }));
+    expect(await nav.findByRole("button", { name: "Sync all" })).toBeEnabled();
+  }
+
+  /** The sidebar, once the shell is up. */
+  async function rail() {
+    return within(await screen.findByRole("navigation", { name: "Navigation" }));
+  }
+
+  const other: WalletMeta = { ...WALLET, id: "w-2", name: "Spending" };
+
+  it("dates the wallets in the sidebar, quietly, and leaves the backend to the Overview", async () => {
+    withWallets([syncedAgo(2)]);
+    renderApp();
+    await synced();
+    expect(sidebar().getByText(line("Synced 2 min ago"))).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-muted");
+    expect(syncLine()!.querySelector("[data-glyph]")).toBe(null);
+    expect(sidebar().queryByText(/mempool\.space/)).not.toBeInTheDocument();
+    // Text, not a second control.
+    expect(within(syncLine()!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  /** The page's own line announces a sync on Transactions and UTXOs:
+      the sidebar's would say it twice, at every refresh. It is read
+      where it stands, with its date. */
+  it("keeps the sidebar's line out of what is announced", async () => {
+    withWallets([syncedAgo(2)], { sync_all: () => new Promise(() => {}) });
+    renderApp();
+    expect(await (await rail()).findByRole("button", { name: "Syncing…" })).toBeInTheDocument();
+    expect(syncLine()!.closest("[aria-live]")).toBe(null);
+    expect(syncLine()!.querySelector("[aria-live]")).toBe(null);
+    const date = sidebar().getByText("last sync 2 min ago");
+    expect(date.closest("[aria-hidden='true']")).toBe(null);
+  });
+
+  /** Back after an hour: the sync ends before the figures it fetched
+      are read back. Meanwhile the old date is on its way out, and is
+      not said old for that moment. */
+  it("does not flash amber between the end of a sync and the figures read back", async () => {
+    const old = syncedAgo(60);
+    const fresh = syncedAgo(0);
+    let release: () => void = () => {};
+    const back = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Read before the sync, the old date; after it, the new one, once
+    // let through.
+    let afterSync = false;
+    walletIpc({
+      sync_all: () => {
+        afterSync = true;
+        return { reports: [], failures: [] };
+      },
+      list_wallets: () => (afterSync ? back.then(() => [fresh]) : [old]),
+      wallet_snapshot: () =>
+        afterSync ? back.then(() => ({ ...SNAPSHOT, meta: fresh })) : { ...SNAPSHOT, meta: old },
+    });
+    renderApp();
+    await synced();
+    const status = within(screen.getByRole("region", { name: "Watch status" }));
+    expect(sidebar().getByText(line("Synced 1 h ago"))).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-muted");
+    expect(syncLine()!.querySelector("[data-glyph]")).toBe(null);
+    expect(status.getByText("1 h ago").closest(".text-pending")).toBe(null);
+
+    await act(async () => release());
+    expect(await sidebar().findByText(line("Synced just now"))).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-muted");
+  });
+
+  it("dates the least fresh wallet, in amber behind a clock past half an hour", async () => {
+    withWallets([syncedAgo(2), syncedAgo(45, other)]);
+    renderApp();
+    await synced();
+    expect(sidebar().getByText(line("Synced 45 min ago"))).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-pending");
+    expect(syncLine()!.querySelector("[data-glyph='clock-alert']")).not.toBe(null);
+  });
+
+  it("says a failure, and the date the figures on screen are from, not why", async () => {
+    const why = "sync failed via mempool.space: timed out";
+    useUi.setState({ syncErrors: { [other.id]: why } });
+    withWallets([syncedAgo(4), syncedAgo(1, other)]);
+    renderApp();
+    await synced();
+    expect(sidebar().getByText("Sync failed")).toBeInTheDocument();
+    expect(sidebar().getByText("last sync 4 min ago")).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-pending");
+    expect(syncLine()!.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
+    expect(sidebar().queryByText(why)).not.toBeInTheDocument();
+  });
+
+  /** The failure the sync of every wallet hands back is on screen the
+      moment it lands, a fresh date or not. */
+  it("says at once a failure the sync of every wallet answers", async () => {
+    withWallets([syncedAgo(2)], {
+      sync_all: () => ({
+        reports: [],
+        failures: [{ wallet_id: WALLET.id, kind: "sync", message: "timed out" }],
+      }),
+    });
+    renderApp();
+    expect(await (await rail()).findByText("Sync failed")).toBeInTheDocument();
+    const status = within(screen.getByRole("region", { name: "Watch status" }));
+    expect(status.getByText("Sync failed")).toBeInTheDocument();
+  });
+
+  it("keeps the date before a sync that runs", async () => {
+    withWallets([syncedAgo(4)], { sync_all: () => new Promise(() => {}) });
+    renderApp();
+    expect(await (await rail()).findByRole("button", { name: "Syncing…" })).toBeInTheDocument();
+    expect(sidebar().getByText("last sync 4 min ago")).toBeInTheDocument();
+    expect(syncLine()).toHaveClass("text-muted");
+  });
+
+  /** The row already says it: the line adds no date it has not got,
+      and never "Never synced". */
+  it("says nothing more than a sync that runs before the first one answers", async () => {
+    withWallets([{ ...WALLET, last_sync: null }], { sync_all: () => new Promise(() => {}) });
+    renderApp();
+    expect(await (await rail()).findByRole("button", { name: "Syncing…" })).toBeInTheDocument();
+    expect(syncLine()).toHaveTextContent(/^$/);
+    expect(sidebar().queryByText("Never synced")).not.toBeInTheDocument();
+  });
+
+  it("says a network whose wallets never synced so", async () => {
+    withWallets([{ ...WALLET, last_sync: null }]);
+    renderApp();
+    expect(await (await rail()).findByText("Never synced")).toBeInTheDocument();
+  });
+
+  it("has no line without a wallet", async () => {
+    withWallets([]);
+    renderApp();
+    expect(await screen.findByText("No wallets watched yet")).toBeInTheDocument();
+    expect(syncLine()).toBe(null);
+  });
+
+  describe("in the folded rail", () => {
+    async function fold() {
+      const user = userEvent.setup();
+      await synced();
+      await user.click(sidebar().getByRole("button", { name: "Collapse sidebar" }));
+    }
+
+    /** In sight in the tooltip; to a screen reader, once: the row is
+        named by its label and described by the line. */
+    it("puts the date in the tooltip of the row", async () => {
+      withWallets([syncedAgo(2)]);
+      renderApp();
+      await fold();
+      const row = sidebar().getByRole("button", { name: "Sync all" });
+      expect(row).toHaveAttribute("title", "Sync all · Synced 2 min ago");
+      expect(row).toHaveAccessibleDescription("Synced 2 min ago");
+      expect(row.querySelector("[data-mark]")).toBe(null);
+    });
+
+    it("keeps an old sync in sight with a mark on the icon", async () => {
+      withWallets([syncedAgo(45)]);
+      renderApp();
+      await fold();
+      const row = sidebar().getByRole("button", { name: "Sync all" });
+      expect(row).toHaveAttribute("title", "Sync all · Synced 45 min ago");
+      const mark = row.querySelector("[data-mark='stale']");
+      expect(mark).toHaveClass("text-pending");
+      expect(mark!.querySelector("[data-glyph='clock-alert']")).not.toBe(null);
+    });
+
+    it("keeps a failure in sight with a mark on the icon", async () => {
+      useUi.setState({ syncErrors: { [WALLET.id]: "timed out" } });
+      withWallets([syncedAgo(4)]);
+      renderApp();
+      await fold();
+      const row = sidebar().getByRole("button", { name: "Sync all" });
+      expect(row).toHaveAttribute("title", "Sync all · Sync failed · last sync 4 min ago");
+      expect(row.querySelector("[data-mark='failed'] [data-glyph='alert-triangle']")).not.toBe(null);
+    });
+  });
+
+  describe("in Watch status", () => {
+    it("dates a recent sync in the text colour", async () => {
+      withWallets([syncedAgo(2)]);
+      renderApp();
+      const status = within(await screen.findByRole("region", { name: "Watch status" }));
+      const value = status.getByText("2 min ago");
+      expect(value.closest(".text-pending")).toBe(null);
+    });
+
+    it("says in amber behind a clock a sync half an hour old", async () => {
+      withWallets([syncedAgo(45)]);
+      renderApp();
+      const status = within(await screen.findByRole("region", { name: "Watch status" }));
+      await synced();
+      const value = status.getByText("45 min ago").parentElement!;
+      expect(value).toHaveClass("text-pending");
+      expect(value.querySelector("[data-glyph='clock-alert']")).not.toBe(null);
+    });
+
+    /** The value of the "Last sync" row, read with its label. */
+    async function lastSync() {
+      const status = within(await screen.findByRole("region", { name: "Watch status" }));
+      return status.getByText("Last sync").nextElementSibling as HTMLElement;
+    }
+
+    /** Read with its label, "Last sync: 4 min ago · Sync failed": the
+        age is the last good sync's, before the failure, on the row
+        itself, with the reason under it as before. */
+    it("dates the last good sync before a failure, in the row", async () => {
+      const why = "sync failed via mempool.space: timed out";
+      useUi.setState({ syncErrors: { [WALLET.id]: why } });
+      withWallets([syncedAgo(4)]);
+      renderApp();
+      const value = await lastSync();
+      expect(value).toHaveTextContent(/^4 min ago · Sync failed$/);
+      expect(within(value).getByText(/4 min ago/).closest(".text-pending")).toBe(null);
+      const failed = within(value).getByText("Sync failed");
+      expect(failed).toHaveClass("text-pending");
+      expect(value.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
+      const status = within(screen.getByRole("region", { name: "Watch status" }));
+      expect(status.getByText(why)).toBeInTheDocument();
+      expect(status.queryByText(/^Last synced/)).not.toBeInTheDocument();
+    });
+
+    it("says a failure alone when no sync ever got through", async () => {
+      useUi.setState({ syncErrors: { [WALLET.id]: "timed out" } });
+      withWallets([{ ...WALLET, last_sync: null }]);
+      renderApp();
+      const value = await lastSync();
+      expect(value).toHaveTextContent(/^Sync failed$/);
+      expect(value.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
+    });
+  });
+
+  /** The startup sync and the refresh look in the same moment: one
+      sync, not two. */
+  it("syncs once at startup, however old the last sync", async () => {
+    let syncs = 0;
+    withWallets([syncedAgo(60)], {
+      sync_all: () => {
+        syncs += 1;
+        return { reports: [], failures: [] };
+      },
+    });
+    renderApp();
+    await synced();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(syncs).toBe(1);
   });
 });

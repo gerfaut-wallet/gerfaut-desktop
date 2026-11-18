@@ -36,7 +36,7 @@ export function TransactionsView({ walletId }: { walletId: string }) {
       <PageHeader
         title="Transactions"
         count={txs.length}
-        sub={<SyncIndicator stamp={meta.last_sync} sync={sync} />}
+        sub={<SyncIndicator stamp={meta.last_sync} sync={sync} reading={snapshot.isFetching} />}
         aside={<HeaderBalance sats={firstSync ? null : balance.total} />}
       />
 

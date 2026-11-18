@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { failureOf, syncStep, walletSyncOf } from "./syncState";
-import type { SyncSlice, SyncStep } from "./syncState";
+import {
+  SYNC_REFRESH_EVERY_MS,
+  failureOf,
+  freshnessOf,
+  leastFresh,
+  syncIsStale,
+  syncRefreshDue,
+  syncStep,
+  walletSyncOf,
+} from "./syncState";
+import type { SyncStamp } from "./ipc";
+import type { SyncPhase, SyncSlice, SyncStep } from "./syncState";
 
-const EMPTY: SyncSlice = { syncErrors: {}, syncTurns: {}, syncingAll: null };
+const EMPTY: SyncSlice = { syncErrors: {}, syncTurns: {}, syncingAll: null, syncAllEnded: {} };
 
 function run(...steps: SyncStep[]): SyncSlice {
   return steps.reduce(syncStep, EMPTY);
@@ -96,7 +106,7 @@ describe("the sync state of a wallet", () => {
       { type: "allStarted", ticket: 1 },
       { type: "told", walletId: "b", ticket: 2, state: { state: "syncing" } },
       { type: "told", walletId: "b", ticket: 3, state: { state: "idle" } },
-      { type: "allFinished", ticket: 1, outcomes: { a: "timed out", b: "stale" } },
+      { type: "allFinished", ticket: 1, network: "signet", at: 0, outcomes: { a: "timed out", b: "stale" } },
     );
     expect(all.syncingAll).toBeNull();
     expect(walletSyncOf(all, "a")).toEqual({ state: "failed", message: "timed out" });
@@ -105,7 +115,100 @@ describe("the sync state of a wallet", () => {
 
   it("ends a sync of every wallet only with its own answer", () => {
     const two = run({ type: "allStarted", ticket: 1 }, { type: "allStarted", ticket: 2 });
-    expect(syncStep(two, { type: "allFinished", ticket: 1, outcomes: {} }).syncingAll).toBe(2);
-    expect(syncStep(two, { type: "allFinished", ticket: 2, outcomes: {} }).syncingAll).toBeNull();
+    const end = (ticket: number) =>
+      ({ type: "allFinished", ticket, network: "signet", at: 0, outcomes: {} }) as const;
+    expect(syncStep(two, end(1)).syncingAll).toBe(2);
+    expect(syncStep(two, end(2)).syncingAll).toBeNull();
+  });
+});
+
+const NOW_MS = 1_755_100_000_000;
+const NOW_S = NOW_MS / 1000;
+const MIN = 60;
+const stamp = (secondsAgo: number) => ({ at: NOW_S - secondsAgo, tip_height: 1, backend: "b" });
+
+describe("an old sync", () => {
+  it("is not old at 29 minutes, and old from 30", () => {
+    expect(syncIsStale(stamp(29 * MIN + 59), NOW_MS)).toBe(false);
+    expect(syncIsStale(stamp(30 * MIN), NOW_MS)).toBe(true);
+  });
+
+  /** The system clock set back an hour: the distance counts. */
+  it("counts a sync dated in the future by how far it is", () => {
+    expect(syncIsStale(stamp(-60 * MIN), NOW_MS)).toBe(true);
+    expect(syncIsStale(stamp(-MIN), NOW_MS)).toBe(false);
+  });
+});
+
+describe("what a line dating the data says", () => {
+  const old = stamp(45 * MIN);
+  const at = (phase: SyncPhase, stampOf: SyncStamp | null = old, settled = true) =>
+    freshnessOf({ stamp: stampOf, phase, settled }, NOW_MS).state;
+
+  it("says the phase, then the age of the last good sync", () => {
+    expect(at("syncing")).toBe("syncing");
+    expect(at("failed")).toBe("failed");
+    expect(at("idle")).toBe("stale");
+    expect(at("idle", stamp(2 * MIN))).toBe("fresh");
+    expect(at("idle", null)).toBe("never");
+  });
+
+  /** A sync just ended, its figures not read back yet: the old date
+      is about to go, and is not called old meanwhile. */
+  it("does not call old a date being read again", () => {
+    expect(at("idle", old, false)).toBe("fresh");
+  });
+
+  it("dates several wallets by the least fresh one that synced", () => {
+    expect(leastFresh([stamp(2 * MIN), null, stamp(45 * MIN), stamp(5 * MIN)])?.at).toBe(
+      NOW_S - 45 * MIN,
+    );
+    expect(leastFresh([null, null])).toBeNull();
+  });
+});
+
+describe("a refresh of every wallet", () => {
+  const idle = { syncing: false, endedAt: null };
+
+  it("is due past ten minutes on the least fresh wallet, not before", () => {
+    expect(syncRefreshDue([stamp(9 * MIN), stamp(MIN)], idle, NOW_MS)).toBe(false);
+    expect(syncRefreshDue([stamp(MIN), stamp(10 * MIN)], idle, NOW_MS)).toBe(true);
+  });
+
+  it("is due for a wallet that never synced", () => {
+    expect(syncRefreshDue([stamp(MIN), null], idle, NOW_MS)).toBe(true);
+  });
+
+  it("waits while a sync runs, and for ten minutes after the last one ended", () => {
+    const due = [stamp(60 * MIN)];
+    expect(syncRefreshDue(due, { syncing: true, endedAt: null }, NOW_MS)).toBe(false);
+    const ended = NOW_MS - SYNC_REFRESH_EVERY_MS + 1000;
+    expect(syncRefreshDue(due, { syncing: false, endedAt: ended }, NOW_MS)).toBe(false);
+    expect(syncRefreshDue(due, { syncing: false, endedAt: ended }, NOW_MS + 1000)).toBe(true);
+  });
+
+  /** The system clock set back: the end of the last sync and the
+      wallets' dates are ahead of it, by more than a refresh. */
+  it("is not held up by a clock set back", () => {
+    const ahead = NOW_MS + 60 * MIN * 1000;
+    expect(syncRefreshDue([stamp(-60 * MIN)], { syncing: false, endedAt: ahead }, NOW_MS)).toBe(
+      true,
+    );
+  });
+
+  it("is never due without a wallet", () => {
+    expect(syncRefreshDue([], idle, NOW_MS)).toBe(false);
+  });
+
+  /** Ended, failed or not, on the network it ran on; another network's
+      end stays its own. */
+  it("keeps when the last one ended, network by network", () => {
+    const ended = run(
+      { type: "allStarted", ticket: 1 },
+      { type: "allFinished", ticket: 1, network: "signet", at: 42, outcomes: { a: "timed out" } },
+      { type: "allStarted", ticket: 2 },
+      { type: "allFinished", ticket: 2, network: "testnet4", at: 50, outcomes: {} },
+    );
+    expect(ended.syncAllEnded).toEqual({ signet: 42, testnet4: 50 });
   });
 });

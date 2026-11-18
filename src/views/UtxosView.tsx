@@ -34,7 +34,13 @@ export function UtxosView({ walletId }: { walletId: string }) {
       <PageHeader
         title="UTXOs"
         count={utxos.data?.length}
-        sub={<SyncIndicator stamp={snapshot.data.meta.last_sync} sync={sync} />}
+        sub={
+          <SyncIndicator
+            stamp={snapshot.data.meta.last_sync}
+            sync={sync}
+            reading={snapshot.isFetching}
+          />
+        }
         aside={<HeaderBalance sats={firstSync ? null : snapshot.data.balance.total} />}
       />
 

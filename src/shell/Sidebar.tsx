@@ -19,13 +19,16 @@ import {
   Route,
   Settings,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DropLine, useDragReorder } from "../components/DragReorder";
-import { MASKED, NETWORK_LABEL, UNKNOWN, formatAmount } from "../lib/format";
-import type { Network, WalletMeta } from "../lib/ipc";
-import { isFirstSync } from "../lib/syncState";
+import { SyncGlyph } from "../components/SyncIndicator";
+import { MASKED, NETWORK_LABEL, UNKNOWN, formatAmount, relativeTime } from "../lib/format";
+import type { Network, SyncStamp, WalletMeta } from "../lib/ipc";
+import { freshnessOf, isFirstSync, leastFresh } from "../lib/syncState";
+import type { Freshness } from "../lib/syncState";
 import { walletGlyph } from "../lib/walletIcons";
+import { useNow } from "../state/clock";
 import type { CanvasView } from "../state/store";
 import { useUi } from "../state/store";
 import { useWalletOrder } from "../state/walletOrder";
@@ -63,6 +66,7 @@ export function Sidebar({
   activeWalletId,
   network,
   syncing,
+  walletsReading,
   onSyncAll,
   onLock,
 }: {
@@ -71,6 +75,9 @@ export function Sidebar({
   activeWalletId: string | null;
   network: Network;
   syncing: boolean;
+  /** The list of wallets is being read again: its dates may be from
+      before the sync that just ended. */
+  walletsReading: boolean;
   onSyncAll: () => void;
   /** Locks the app now; absent when no lock is set. */
   onLock?: () => void;
@@ -78,6 +85,27 @@ export function Sidebar({
   const { view, setView, sidebarCollapsed, toggleSidebar, masked, toggleMasked } = useUi();
   const collapsed = sidebarCollapsed;
   const hasWallets = wallets.length > 0;
+  const syncOf = useWalletSyncOf();
+  const now = useNow();
+  const syncLabel = syncing ? "Syncing…" : "Sync all";
+  const syncLineId = useId();
+  // One line dates every wallet of the network, from any page: the
+  // least fresh of them, since it speaks for all. None without a wallet.
+  const fresh = hasWallets
+    ? freshnessOf(
+        {
+          stamp: leastFresh(wallets.map((wallet) => wallet.last_sync)),
+          phase: syncing
+            ? "syncing"
+            : wallets.some((wallet) => syncOf(wallet.id).state === "failed")
+              ? "failed"
+              : "idle",
+          settled: !walletsReading,
+        },
+        now,
+      )
+    : null;
+  const lines = fresh ? syncLineOf(fresh, now) : [];
 
   const collapseButton = (
     <button
@@ -181,14 +209,30 @@ export function Sidebar({
           onClick={() => setView("settings")}
         />
         <NavItem
-          label={syncing ? "Syncing…" : "Sync all"}
+          label={syncLabel}
+          hint={fresh ? [syncLabel, ...lines].join(" · ") : undefined}
+          describedBy={collapsed && lines.length > 0 ? syncLineId : undefined}
           icon={
-            <RefreshCw
-              size={18}
-              strokeWidth={1.5}
-              aria-hidden
-              className={syncing ? "motion-safe:animate-spin" : undefined}
-            />
+            <span className="relative inline-flex">
+              <RefreshCw
+                size={18}
+                strokeWidth={1.5}
+                aria-hidden
+                className={syncing ? "motion-safe:animate-spin" : undefined}
+              />
+              {/* Folded, the line below is gone: an old or failed sync
+                  stays in sight as a mark on the icon, never as its
+                  colour alone. */}
+              {collapsed && fresh && (fresh.state === "failed" || fresh.state === "stale") && (
+                <span
+                  aria-hidden
+                  data-mark={fresh.state}
+                  className="absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending"
+                >
+                  <SyncGlyph state={fresh.state} />
+                </span>
+              )}
+            </span>
           }
           collapsed={collapsed}
           active={false}
@@ -196,6 +240,9 @@ export function Sidebar({
           busy={syncing}
           onClick={onSyncAll}
         />
+        {fresh && (
+          <SyncLine id={syncLineId} fresh={fresh} lines={lines} collapsed={collapsed} />
+        )}
         <NavItem
           label={masked ? "Show amounts" : "Hide amounts"}
           icon={
@@ -215,8 +262,72 @@ export function Sidebar({
   );
 }
 
+/** What the sync line says, a line each. While a sync runs, the row
+    says "Syncing…" and the line adds the date before it, if any. */
+function syncLineOf(fresh: Freshness, now: number): string[] {
+  const ago = (stamp: SyncStamp) => relativeTime(stamp.at, now);
+  switch (fresh.state) {
+    case "syncing":
+      return fresh.stamp ? [`last sync ${ago(fresh.stamp)}`] : [];
+    case "failed":
+      return fresh.stamp ? ["Sync failed", `last sync ${ago(fresh.stamp)}`] : ["Sync failed"];
+    case "stale":
+    case "fresh":
+      return [`Synced ${ago(fresh.stamp)}`];
+    case "never":
+      return ["Never synced"];
+  }
+}
+
+/** The date of the wallets' last sync, under the row that syncs them:
+    text, not a second button. Not announced: the page's own line says
+    it when the page dates the data, and two would say it twice. Folded,
+    the rail has no room for it: it stays for a screen reader only, as
+    the row's description, and the row's tooltip carries it. The reason
+    of a failure stays on the Overview. */
+function SyncLine({
+  id,
+  fresh,
+  lines,
+  collapsed,
+}: {
+  id: string;
+  fresh: Freshness;
+  lines: string[];
+  collapsed: boolean;
+}) {
+  const warned = fresh.state === "failed" || fresh.state === "stale" ? fresh.state : null;
+  return (
+    <p
+      id={id}
+      data-sync-line={fresh.state}
+      className={clsx(
+        "font-ui text-xs font-medium tracking-wide",
+        warned ? "text-pending" : "text-muted",
+        // Under the row's label, on its axis. A line tall even when a
+        // first sync leaves it nothing to say, so the rows below stay put.
+        collapsed ? "sr-only" : "flex min-h-[1.375rem] gap-1.5 pb-1.5 pl-10 pr-3",
+      )}
+    >
+      {warned && !collapsed && (
+        // As tall as a line of text, so the glyph sits on the first.
+        <span className="flex h-4 items-center">
+          <SyncGlyph state={warned} />
+        </span>
+      )}
+      <span className="flex min-w-0 flex-col">
+        {lines.map((line) => (
+          <span key={line}>{line}</span>
+        ))}
+      </span>
+    </p>
+  );
+}
+
 function NavItem({
   label,
+  hint,
+  describedBy,
   icon,
   collapsed,
   active,
@@ -226,6 +337,13 @@ function NavItem({
   onClick,
 }: {
   label: string;
+  /** Folded, the tooltip: the label and what the row has to say beside
+      it. The name stays the label: what it says beside it is read from
+      `describedBy`, once. */
+  hint?: string;
+  /** Folded, the element that says what the row has to say beside its
+      label. */
+  describedBy?: string;
   icon: ReactNode;
   collapsed: boolean;
   active: boolean;
@@ -245,8 +363,9 @@ function NavItem({
       aria-busy={busy || undefined}
       aria-current={active ? "page" : undefined}
       aria-pressed={pressed}
-      title={collapsed ? label : undefined}
+      title={collapsed ? (hint ?? label) : undefined}
       aria-label={collapsed ? label : undefined}
+      aria-describedby={describedBy}
       className={clsx(
         "group relative flex w-full cursor-pointer items-center rounded-md text-left font-ui text-sm font-medium",
         "transition-colors duration-150 disabled:cursor-default",

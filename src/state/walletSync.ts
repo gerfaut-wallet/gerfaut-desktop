@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { ipc } from "../lib/ipc";
 import type { WalletSyncState as CoreSyncState } from "../lib/ipc";
 import { statusOf, syncTicket, walletSyncOf } from "../lib/syncState";
-import type { WalletSyncStatus } from "../lib/syncState";
+import type { SyncSlice, WalletSyncStatus } from "../lib/syncState";
 import { useUi } from "./store";
 
 export const SYNC_STATE = "sync://state";
@@ -47,9 +47,16 @@ export function useWalletSyncOf(): (walletId: string) => WalletSyncStatus {
     in use, from anywhere, or this window's sync of every wallet. For
     the sidebar's sync button, which syncs that network. */
 export function useSyncingAny(walletIds: readonly string[]): boolean {
-  return useUi(
-    (state) =>
-      state.syncingAll !== null || walletIds.some((id) => state.syncTurns[id]?.running === true),
+  return useUi((state) => syncingAnyOf(state, walletIds));
+}
+
+/** The same, read from the store at a given moment. */
+export function syncingAnyOf(
+  state: Pick<SyncSlice, "syncingAll" | "syncTurns">,
+  walletIds: readonly string[],
+): boolean {
+  return (
+    state.syncingAll !== null || walletIds.some((id) => state.syncTurns[id]?.running === true)
   );
 }
 
