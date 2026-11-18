@@ -128,81 +128,87 @@ export function TorSection({ tor }: { tor: TorSettings }) {
   };
 
   return (
-    <SectionCard icon={<OnionIcon size={18} />} title="Tor">
-      <p className="max-w-[65ch] text-pretty font-ui text-sm text-muted">
-        {embedded
-          ? "An address ending in .onion goes through Tor."
-          : "An address ending in .onion goes through Tor. This build has no Tor of its own: start Tor or the Tor Browser first."}{" "}
-        {PRICE_ROUTE}
-      </p>
-
-      <div className="mt-4 flex flex-col gap-4">
-        <div>
-          <Segmented
-            label="Tor"
-            value={mode}
-            onChange={(value) => apply({ mode: value as TorMode })}
-            options={TOR_MODES.map((mode) => ({
-              ...mode,
-              // Nothing built in means nothing to choose.
-              disabled: !embedded && mode.value === "embedded",
-            }))}
-          />
-          <p className="mt-1.5 font-ui text-xs text-muted">{HINT[mode]}</p>
-        </div>
-
-        {mode !== "embedded" && (
-          <div>
-            <FieldLabel htmlFor="tor-proxy">SOCKS address</FieldLabel>
-            <input
-              id="tor-proxy"
-              type="text"
-              spellCheck={false}
-              autoComplete="off"
-              value={proxy}
-              placeholder={status.data?.socks_proxy ?? "127.0.0.1:9050"}
-              onChange={(event) => setProxy(event.target.value)}
-              onBlur={() => {
-                const next = proxy.trim();
-                if (next === (tor.socks_proxy ?? "")) return;
-                apply({ socks_proxy: next === "" ? null : next });
-              }}
-              className="field-focus h-11 w-full max-w-xs rounded-sm border border-transparent bg-sunken px-3 font-data text-[13px] text-text"
-            />
-            <p className="mt-1.5 font-ui text-xs text-muted">
-              The Tor Browser listens on 9150.
-            </p>
-          </div>
-        )}
-
-        {note && <Notice tone={note.tone}>{note.text}</Notice>}
-
-        {route && (
-          <p className="font-ui text-xs text-muted">
-            Reached through the {route.via === "system" ? "system Tor" : "built-in Tor"}.
-          </p>
-        )}
-        {/* Always in the tree, out of sight while it has nothing to say:
-            a live region born together with its text is often missed. */}
-        <p role="status" className={clsx("font-ui text-xs text-muted", !starting && "sr-only")}>
-          {starting && (
-            <>
-              Starting the built-in Tor… <span className="tabular">{progress}%</span>
-            </>
-          )}
+    <div>
+      <SectionCard icon={<OnionIcon size={18} />} title="Tor">
+        <p className="max-w-[65ch] text-pretty font-ui text-sm text-muted">
+          {embedded
+            ? "An address ending in .onion goes through Tor."
+            : "An address ending in .onion goes through Tor. This build has no Tor of its own: start Tor or the Tor Browser first."}{" "}
+          {PRICE_ROUTE}
         </p>
-        {problem && (
-          <p role="alert" className="font-ui text-xs text-muted">
-            {problem}
-          </p>
-        )}
 
-        <div>
-          <Button variant="primary" busy={connect.isPending} onClick={() => connect.mutate()}>
-            {connect.isPending ? "Connecting…" : "Test the connection"}
-          </Button>
+        <div className="mt-4 flex flex-col gap-4">
+          <div>
+            <Segmented
+              label="Tor"
+              value={mode}
+              onChange={(value) => apply({ mode: value as TorMode })}
+              options={TOR_MODES.map((mode) => ({
+                ...mode,
+                // Nothing built in means nothing to choose.
+                disabled: !embedded && mode.value === "embedded",
+              }))}
+            />
+            <p className="mt-1.5 font-ui text-xs text-muted">{HINT[mode]}</p>
+          </div>
+
+          {mode !== "embedded" && (
+            <div>
+              <FieldLabel htmlFor="tor-proxy">SOCKS address</FieldLabel>
+              <input
+                id="tor-proxy"
+                type="text"
+                spellCheck={false}
+                autoComplete="off"
+                value={proxy}
+                placeholder={status.data?.socks_proxy ?? "127.0.0.1:9050"}
+                onChange={(event) => setProxy(event.target.value)}
+                onBlur={() => {
+                  const next = proxy.trim();
+                  if (next === (tor.socks_proxy ?? "")) return;
+                  apply({ socks_proxy: next === "" ? null : next });
+                }}
+                className="field-focus h-11 w-full max-w-xs rounded-sm border border-transparent bg-sunken px-3 font-data text-[13px] text-text"
+              />
+              <p className="mt-1.5 font-ui text-xs text-muted">
+                The Tor Browser listens on 9150.
+              </p>
+            </div>
+          )}
+
+          {route && (
+            <p className="font-ui text-xs text-muted">
+              Reached through the {route.via === "system" ? "system Tor" : "built-in Tor"}.
+            </p>
+          )}
+          {/* Always in the tree, out of sight while it has nothing to say:
+              a live region born together with its text is often missed. */}
+          <p role="status" className={clsx("font-ui text-xs text-muted", !starting && "sr-only")}>
+            {starting && (
+              <>
+                Starting the built-in Tor… <span className="tabular">{progress}%</span>
+              </>
+            )}
+          </p>
+          {problem && (
+            <p role="alert" className="font-ui text-xs text-muted">
+              {problem}
+            </p>
+          )}
+
+          <div>
+            <Button variant="primary" busy={connect.isPending} onClick={() => connect.mutate()}>
+              {connect.isPending ? "Connecting…" : "Test the connection"}
+            </Button>
+          </div>
         </div>
-      </div>
-    </SectionCard>
+      </SectionCard>
+      {note && (
+        // Under the card it is about, not inside it.
+        <Notice tone={note.tone} className="mt-3">
+          {note.text}
+        </Notice>
+      )}
+    </div>
   );
 }

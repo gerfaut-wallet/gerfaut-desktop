@@ -311,11 +311,11 @@ describe("saving a server address", () => {
       retired_servers: { mainnet: "retired.example.org" },
     });
     const user = userEvent.setup();
-    expect(
-      await screen.findByText(
-        /The server you chose, retired\.example\.org, is no longer offered\. Gerfaut tries the public servers in turn until you choose another\./,
-      ),
-    ).toBeInTheDocument();
+    const note = await screen.findByText(
+      /The server you chose, retired\.example\.org, is no longer offered\. Gerfaut tries the public servers in turn until you choose another\./,
+    );
+    // A panel under the card it is about, not a line inside it.
+    expect(note.closest("section")).toBeNull();
 
     await user.click(screen.getByRole("combobox", { name: "Public server" }));
     await user.click(await screen.findByRole("option", { name: /other\.example\.org/ }));

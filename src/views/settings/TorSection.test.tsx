@@ -113,6 +113,25 @@ describe("the proxy of another account", () => {
     expect(note.closest("div.rounded-md")).toHaveClass("text-alert");
   });
 
+  /** A warning is a panel of its own: the card it is about does not
+      hold it. */
+  it("is a panel under the card, not a line inside it", async () => {
+    mount({ system_socks_owner: "other_account" });
+    const note = await screen.findByText(/Another account on this computer runs the proxy/);
+    const panel = note.closest("div.rounded-md")!;
+    expect(panel.closest("section")).toBeNull();
+    expect(screen.getByText("Test the connection").closest("section")).not.toBeNull();
+  });
+
+  it("is said in the line under Automatic that the Tor must also be the person's own", async () => {
+    mount();
+    expect(
+      await screen.findByText(
+        "The Tor on this machine if it answers and is yours, the built-in one otherwise.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("says nothing for a proxy of this account or the system, or when there is none to read", async () => {
     for (const owner of ["this_account", "system", null] as const) {
       const { unmount } = mount({ system_socks_owner: owner });
@@ -125,17 +144,5 @@ describe("the proxy of another account", () => {
     mount({ mode: "system", system_socks_owner: "unknown" });
     await waitFor(() => expect(radio("Built-in")).toBeEnabled());
     expect(screen.queryByText(/Another account|can't tell which account/)).not.toBeInTheDocument();
-  });
-});
-
-/** The line under Automatic says the Tor found must also be the person's own. */
-describe("the line under Automatic", () => {
-  it("says the Tor on this machine must also be yours", async () => {
-    mount();
-    expect(
-      await screen.findByText(
-        "The Tor on this machine if it answers and is yours, the built-in one otherwise.",
-      ),
-    ).toBeInTheDocument();
   });
 });
