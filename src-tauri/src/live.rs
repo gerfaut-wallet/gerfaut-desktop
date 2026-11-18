@@ -384,7 +384,7 @@ async fn notices_for(state: &AppState, wallet_id: &str, held: &Held) -> Vec<Noti
         return Vec::new();
     }
     let context = context(state).await;
-    state.manager.notices(wallet_id, held, &context)
+    state.manager.notices(wallet_id, held, &context).await
 }
 
 /// Posts what one wallet's sync amounts to. A notification that cannot
@@ -973,6 +973,49 @@ mod tests {
         runtime
             .block_on(state.manager.set_preferences(alerts(false)))
             .unwrap();
+        assert_eq!(posted(), vec![]);
+    }
+
+    /// A transaction held for a wallet that is removed before its sync
+    /// ends says nothing: the notice that would name it is never
+    /// composed.
+    #[test]
+    fn a_held_transaction_of_a_removed_wallet_posts_nothing() {
+        use gerfaut_core::input::ImportOptions;
+        use gerfaut_core::network::Network;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let state = AppState {
+            manager: WalletManager::open(dir.path(), VaultKey::Raw([7u8; 32])).unwrap(),
+            locked: AtomicBool::new(false),
+            live: LiveAlerts::default(),
+        };
+        let parsed = gerfaut_core::input::parse_input_with_options(
+            "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+            &ImportOptions::default(),
+        )
+        .unwrap();
+        let wallet = runtime
+            .block_on(
+                state
+                    .manager
+                    .add_wallet("Cold storage", &parsed, Network::Signet),
+            )
+            .unwrap();
+        runtime
+            .block_on(state.manager.set_preferences(alerts(true)))
+            .unwrap();
+        let held: Held = [tx(&wallet.id, "a", TxStage::Mempool)]
+            .into_iter()
+            .collect();
+        let posted = || runtime.block_on(notices_for(&state, &wallet.id, &held));
+        assert_eq!(posted().len(), 1, "posted while the wallet is there");
+
+        runtime
+            .block_on(state.manager.remove_wallet(&wallet.id))
+            .unwrap();
+        state.live.forget_wallet(&wallet.id);
         assert_eq!(posted(), vec![]);
     }
 
