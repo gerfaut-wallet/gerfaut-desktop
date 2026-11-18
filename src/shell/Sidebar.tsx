@@ -162,9 +162,10 @@ export function Sidebar({
               label={page.label}
               icon={page.icon}
               collapsed={collapsed}
-              // No page is open while there is no wallet to open one on.
-              active={view === page.view && hasWallets}
-              disabled={!hasWallets}
+              active={view === page.view}
+              // Without a wallet, the overview is the empty page, the
+              // way back to adding the first one; the others are shut.
+              disabled={!hasWallets && page.view !== "home"}
               onClick={() => setView(page.view)}
             />
           </li>
