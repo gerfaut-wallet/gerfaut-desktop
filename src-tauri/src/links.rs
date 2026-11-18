@@ -2,7 +2,8 @@
 //!
 //! The window names the page and this side opens it, or refuses: it
 //! opens the explorer page of a transaction, the releases page, the
-//! issues page and the page a price source's credit links to, and no
+//! issues page, the privacy policy and the page a price source's credit
+//! links to, and no
 //! other address, whatever a page gone wrong asks for. The address
 //! reaches the opener as one argument, never through a shell.
 //!
@@ -22,6 +23,8 @@ use crate::{CommandError, CommandResult};
 const RELEASES: &str = "https://github.com/gerfaut-wallet/gerfaut-desktop/releases/latest";
 /// The issues of this repository, behind "Report a problem".
 const ISSUES: &str = "https://github.com/gerfaut-wallet/gerfaut-desktop/issues";
+/// The privacy policy on the site, behind its button in Settings › About.
+const PRIVACY: &str = "https://gerfaut-wallet.com/privacy";
 /// A transaction on the explorer, by network: one of these, then its
 /// txid and nothing after it.
 const EXPLORER_TX: [&str; 3] = [
@@ -35,6 +38,7 @@ const EXPLORER_TX: [&str; 3] = [
 pub(crate) fn allowed(url: &str) -> bool {
     url == RELEASES
         || url == ISSUES
+        || url == PRIVACY
         || EXPLORER_TX
             .iter()
             .any(|page| url.strip_prefix(page).is_some_and(is_txid))
@@ -218,6 +222,7 @@ mod tests {
             format!("https://mempool.space/testnet4/tx/{TXID}"),
             RELEASES.to_owned(),
             ISSUES.to_owned(),
+            PRIVACY.to_owned(),
         ]
         .into_iter()
         .chain(credits)
@@ -254,6 +259,11 @@ mod tests {
             "https://github.com/gerfaut-wallet/gerfaut-desktop/issues/new",
             "https://github.com/gerfaut-wallet/gerfaut-desktop/issues?q=evil",
             "https://github.com/someone/else/issues",
+            "https://gerfaut-wallet.com/",
+            "https://gerfaut-wallet.com/privacy/evil",
+            "https://gerfaut-wallet.com/privacy?evil",
+            "http://gerfaut-wallet.com/privacy",
+            "https://gerfaut-wallet.com.evil.example/privacy",
             "https://www.coingecko.com/en/coins/evil",
             "https://www.coingecko.com.evil.example",
             "http://www.coingecko.com",

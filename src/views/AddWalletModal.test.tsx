@@ -3,6 +3,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { excursionSince } from "../lib/excursion";
 import type { ParsedInput } from "../lib/ipc";
 import { useUi } from "../state/store";
 import { AddWalletModal, MAX_WALLET_FILE_BYTES, scriptHint } from "./AddWalletModal";
@@ -85,6 +86,26 @@ async function confirmStep(parsed: ParsedInput) {
 describe("AddWalletModal", () => {
   beforeEach(() => {
     useUi.setState({ addWalletOpen: false });
+  });
+
+  /** The line under the button and the picker's filter name the same
+      extensions, and the line is the button's description: in sight,
+      and said with it to a keyboard or a screen reader. */
+  it("says which files Import a file opens, before it opens", () => {
+    mockIPC(() => undefined);
+    useUi.setState({ addWalletOpen: true });
+    renderModal();
+    const button = screen.getByRole("button", { name: "Import a file" });
+    const said = button.getAttribute("aria-describedby");
+    const hint = said ? document.getElementById(said) : null;
+    expect(hint).toBeVisible();
+    expect(button).toHaveAccessibleDescription(hint?.textContent ?? "");
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    const filtered = (input?.accept ?? "").split(",").filter((type) => type.startsWith("."));
+    const named = hint?.textContent?.match(/\.[a-z]+\b/g) ?? [];
+    expect(filtered.length).toBeGreaterThan(0);
+    expect(new Set(named)).toEqual(new Set(filtered));
   });
 
   /** The webview offers back what was typed in a field before: the
@@ -365,6 +386,17 @@ describe("AddWalletModal", () => {
     await confirmStep({ ...PARSED_TPUB, warnings: [] });
     expect(screen.queryByText(/carries no script type/i)).not.toBeInTheDocument();
     expect(screen.getByText(/recognized as/i)).toBeInTheDocument();
+  });
+
+  it("opens the file picker as an excursion, until it is cancelled", () => {
+    mockIPC(() => undefined);
+    useUi.setState({ addWalletOpen: true });
+    renderModal();
+    fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
+    // Under "Immediately" the picker taking the focus must not lock.
+    expect(excursionSince()).not.toBeNull();
+    fireEvent(document.querySelector<HTMLInputElement>('input[type="file"]')!, new Event("cancel"));
+    expect(excursionSince()).toBeNull();
   });
 
   it("refuses a file far too large to be a wallet without reading it", async () => {

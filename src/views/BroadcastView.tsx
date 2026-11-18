@@ -52,6 +52,7 @@ import {
   isCommandError,
   isFalseProof,
 } from "../lib/ipc";
+import { openFilePicker } from "../lib/excursion";
 import { explorerTxUrl } from "../lib/explorer";
 import {
   MASKED,
@@ -244,7 +245,7 @@ export function BroadcastView({ network }: { network: Network }) {
             raw={raw}
             onChange={edit}
             onDecode={() => decode(raw)}
-            onImport={() => fileRef.current?.click()}
+            onImport={() => openFilePicker(fileRef.current)}
             onScan={() => setScanOpen(true)}
             busy={flow.phase === "previewing"}
             error={inputError}

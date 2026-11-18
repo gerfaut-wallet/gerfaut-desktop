@@ -804,10 +804,32 @@ describe("empty workspace", () => {
     expect(await screen.findByText("No wallets watched yet")).toBeInTheDocument();
     // One action in the canvas, one in the sidebar switcher slot.
     expect(screen.getAllByRole("button", { name: /add a wallet/i })).toHaveLength(2);
-    expect(sidebar().getByRole("button", { name: "Overview" })).toBeDisabled();
-    expect(sidebar().getByRole("button", { name: "Transactions" })).toBeDisabled();
+    // The overview is the empty page itself: open, and marked so.
+    const overview = sidebar().getByRole("button", { name: "Overview" });
+    expect(overview).toBeEnabled();
+    expect(overview).toHaveAttribute("aria-current", "page");
+    for (const name of ["Transactions", "UTXOs", "Policy", "Receive", "Broadcast", "Export"]) {
+      expect(sidebar().getByRole("button", { name })).toBeDisabled();
+    }
     // Settings stays reachable without a wallet.
     expect(sidebar().getByRole("button", { name: "Settings" })).toBeEnabled();
+  });
+
+  /** A first launch often goes to Settings before adding a wallet: the
+      overview brings it back to the empty page, from any section. */
+  it.each(["General", "About"])("comes back from Settings › %s to the empty page", async (section) => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText("No wallets watched yet");
+    await openSettings(user, section);
+    expect(screen.queryByText("No wallets watched yet")).not.toBeInTheDocument();
+    const overview = sidebar().getByRole("button", { name: "Overview" });
+    expect(overview).not.toHaveAttribute("aria-current");
+
+    await user.click(overview);
+    expect(await screen.findByText("No wallets watched yet")).toBeInTheDocument();
+    expect(overview).toHaveAttribute("aria-current", "page");
+    expect(sidebar().getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current");
   });
 
   /** The first screen of an empty vault presents the app by name, once;

@@ -1,4 +1,4 @@
-import { Compass, FlaskConical, Info, MessageSquareWarning, RefreshCw } from "lucide-react";
+import { Compass, FlaskConical, Info, MessageSquareWarning, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/Button";
 import { OpenFailure, useOpenExternal } from "../../components/ExternalLink";
@@ -18,6 +18,9 @@ export const BETA = APP_VERSION.startsWith("0.");
 /** Where a problem is reported: the issues of this repository, the one
     other address the About card opens. */
 export const ISSUES_URL = "https://github.com/gerfaut-wallet/gerfaut-desktop/issues";
+
+/** What Gerfaut sends and to whom, on the site. */
+export const PRIVACY_URL = "https://gerfaut-wallet.com/privacy";
 
 /** The version, the way to a newer one, and the tour again.
 
@@ -156,9 +159,12 @@ export function AboutSection() {
             </p>
           )}
         </div>
-        <div>
+        <div className="flex flex-wrap gap-3">
           <Button variant="primary" onClick={openTour} icon={Compass}>
             Show the welcome tour
+          </Button>
+          <Button variant="secondary" onClick={() => void link.open(PRIVACY_URL)} icon={ShieldCheck}>
+            Privacy policy
           </Button>
         </div>
       </div>

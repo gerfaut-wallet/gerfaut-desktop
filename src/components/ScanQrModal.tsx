@@ -1,6 +1,7 @@
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 import type { InputWarning, QrProgress } from "../lib/ipc";
+import { beginExcursion } from "../lib/excursion";
 import { ipc, isCommandError, materialRefusal } from "../lib/ipc";
 import { Modal } from "./Modal";
 
@@ -141,6 +142,8 @@ export function ScanQrModal({
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((track) => track.stop());
       release();
+      // The camera is off: the screen it leaves is a page like any other.
+      endExcursion();
     };
 
     // One push at a time. The frames seen meanwhile wait their turn, in
@@ -241,27 +244,38 @@ export function ScanQrModal({
       if (!done) raf = requestAnimationFrame(tick);
     };
 
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } })
-      .then((media) => {
-        const video = videoRef.current;
-        // A stream for an opening already over is turned off at once,
-        // or the camera and its light stay on with no scanner to show.
-        if (cancelled || !video) {
-          media.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        stream = media;
-        video.srcObject = media;
-        void video.play();
-        setState({ phase: "scanning" });
-        raf = requestAnimationFrame(tick);
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        const name = error instanceof DOMException ? error.name : "";
-        setState({ phase: name === "NotAllowedError" ? "denied" : "unavailable" });
-      });
+    // The system may first ask whether Gerfaut can use the camera, in a
+    // window of its own, and the camera on is Gerfaut in use: an
+    // excursion from the question until the camera goes off, refused,
+    // stopped or with the scanner closing, whether the answer ever comes
+    // or not.
+    const devices = navigator.mediaDevices;
+    const endExcursion = devices ? beginExcursion() : () => {};
+    if (devices) {
+      void devices
+        .getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } })
+        .then((media) => {
+          const video = videoRef.current;
+          // A stream for an opening already over is turned off at once,
+          // or the camera and its light stay on with no scanner to show.
+          if (cancelled || !video) {
+            media.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          stream = media;
+          video.srcObject = media;
+          void video.play();
+          setState({ phase: "scanning" });
+          raf = requestAnimationFrame(tick);
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          // No camera to scan with: the rest is a page like any other.
+          endExcursion();
+          const name = error instanceof DOMException ? error.name : "";
+          setState({ phase: name === "NotAllowedError" ? "denied" : "unavailable" });
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -269,6 +283,7 @@ export function ScanQrModal({
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((track) => track.stop());
       release();
+      endExcursion();
     };
   }, [open]);
 

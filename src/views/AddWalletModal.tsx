@@ -1,5 +1,5 @@
 import { FileUp, ScanLine } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, Disclosure } from "../components/Button";
 import { InputError } from "../components/InputError";
 import { Modal } from "../components/Modal";
@@ -14,8 +14,10 @@ import type {
   RecognizedKind,
   ScriptKind,
 } from "../lib/ipc";
+import { openFilePicker } from "../lib/excursion";
 import { NETWORK_LABEL } from "../lib/format";
 import { ipc, materialRefusal } from "../lib/ipc";
+import { WALLET_FILE_ACCEPT, WALLET_FILE_HINT } from "../lib/walletFiles";
 import { useAddWallet, useSetActiveNetwork, useSyncWallet } from "../state/queries";
 import { useUi } from "../state/store";
 
@@ -110,6 +112,7 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
   const [origin, setOrigin] = useState("");
   const [derivationError, setDerivationError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const fileHintId = useId();
   /** What the core assumed reading the last code scanned, which the
       text it gave no longer shows: said with that text's own warnings
       for as long as the field holds it. */
@@ -309,40 +312,52 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
               phrase is refused and never stored.
             </p>
           </div>
-          <div className="flex items-center justify-between">
-            {/* Two other ways in, side by side: equal choices, so
-                neither takes the blue Continue holds. */}
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => fileRef.current?.click()} icon={FileUp}>
-                Import a file
-              </Button>
-              <Button variant="secondary" onClick={() => setScanOpen(true)} icon={ScanLine}>
-                Scan a QR code
-              </Button>
+          <div>
+            <div className="flex items-center justify-between">
+              {/* Two other ways in, side by side: equal choices, so
+                  neither takes the blue Continue holds. */}
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => openFilePicker(fileRef.current)}
+                  icon={FileUp}
+                  aria-describedby={fileHintId}
+                >
+                  Import a file
+                </Button>
+                <Button variant="secondary" onClick={() => setScanOpen(true)} icon={ScanLine}>
+                  Scan a QR code
+                </Button>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept={WALLET_FILE_ACCEPT}
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void importFile(file);
+                  event.target.value = "";
+                }}
+              />
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={close}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={raw.trim().length === 0}
+                  onClick={() => void parse(raw)}
+                >
+                  Continue
+                </Button>
+              </div>
             </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".txt,.json,.desc,.bsms,text/plain,application/json"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void importFile(file);
-                event.target.value = "";
-              }}
-            />
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={close}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                disabled={raw.trim().length === 0}
-                onClick={() => void parse(raw)}
-              >
-                Continue
-              </Button>
-            </div>
+            {/* Said before the picker opens, in sight: a hover tooltip
+                would hide it from a keyboard and a finger. */}
+            <p id={fileHintId} className="mt-2 font-ui text-xs text-muted">
+              {WALLET_FILE_HINT}
+            </p>
           </div>
         </div>
       ) : (

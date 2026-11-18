@@ -1178,3 +1178,82 @@ describe("turning the app lock on", () => {
     );
   });
 });
+
+describe("the delay before the lock comes back", () => {
+  const LOCKED: Settings = { ...SETTINGS, app_lock: { kind: "pin", biometric: false } };
+
+  beforeEach(() => {
+    useUi.setState({ view: "settings", settingsSection: "security", toast: null });
+  });
+
+  it("offers five minutes when none was chosen, and stores the one picked", async () => {
+    const calls = mockSettingsIpc({ get_settings: () => LOCKED });
+    renderSettings([WALLET], LOCKED);
+    const user = userEvent.setup();
+    const choice = await screen.findByRole("radiogroup", { name: "Lock when away" });
+    await waitFor(() =>
+      expect(within(choice).getByRole("radio", { name: "5 min" })).toBeChecked(),
+    );
+
+    await user.click(within(choice).getByRole("radio", { name: "1 min" }));
+
+    await waitFor(() =>
+      expect(within(choice).getByRole("radio", { name: "1 min" })).toBeChecked(),
+    );
+    expect(calls.filter((call) => call.cmd === "set_app_pref")).toEqual([
+      { cmd: "set_app_pref", args: { key: "lock.delay", value: "60" } },
+    ]);
+    expect(useUi.getState().toast).toBe("Setting saved");
+  });
+
+  it("keeps the delay in force on screen when the vault refuses the new one", async () => {
+    mockSettingsIpc({
+      get_settings: () => LOCKED,
+      set_app_pref: () => Promise.reject({ kind: "vault", message: "the vault could not be written" }),
+    });
+    renderSettings([WALLET], LOCKED);
+    const user = userEvent.setup();
+    const choice = await screen.findByRole("radiogroup", { name: "Lock when away" });
+
+    await user.click(within(choice).getByRole("radio", { name: "Immediately" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved:");
+    expect(within(choice).getByRole("radio", { name: "5 min" })).toBeChecked();
+    expect(useUi.getState().toast).toBeNull();
+  });
+
+  it("takes one choice at a time while the vault writes it", async () => {
+    let answer: () => void = () => {};
+    const calls = mockSettingsIpc({
+      get_settings: () => LOCKED,
+      set_app_pref: () =>
+        new Promise<null>((resolve) => {
+          answer = () => resolve(null);
+        }),
+    });
+    renderSettings([WALLET], LOCKED);
+    const user = userEvent.setup();
+    const choice = await screen.findByRole("radiogroup", { name: "Lock when away" });
+
+    await user.click(within(choice).getByRole("radio", { name: "1 min" }));
+    // A second choice before the first has landed would race it to the
+    // vault, and the one written last is not always the one shown.
+    await waitFor(() =>
+      expect(within(choice).getByRole("radio", { name: "15 min" })).toBeDisabled(),
+    );
+    await user.click(within(choice).getByRole("radio", { name: "15 min" }));
+    expect(calls.filter((call) => call.cmd === "set_app_pref")).toHaveLength(1);
+
+    await act(async () => answer());
+    await waitFor(() =>
+      expect(within(choice).getByRole("radio", { name: "1 min" })).toBeChecked(),
+    );
+    expect(within(choice).getByRole("radio", { name: "15 min" })).toBeEnabled();
+  });
+
+  it("is not offered without a lock", () => {
+    mockSettingsIpc({ get_settings: () => SETTINGS });
+    renderSettings();
+    expect(screen.queryByRole("radiogroup", { name: "Lock when away" })).toBeNull();
+  });
+});
