@@ -571,9 +571,14 @@ const THEME_PREF: &str = "desktop.theme";
 /// no wallets and no tour seen, and shows the tour again at every
 /// unlock. It says nothing about what is watched.
 const ONBOARDING_PREF: &str = "onboarding.seen";
+/// How long the app waits without a gesture before it locks again. The
+/// webview reads it from the settings answered behind the lock; without
+/// it the count after an unlock runs on the default delay until the
+/// settings are read again. It says nothing about what is watched.
+const LOCK_DELAY_PREF: &str = "lock.delay";
 
 fn locked_settings(settings: Settings) -> Settings {
-    let kept = [THEME_PREF, ONBOARDING_PREF]
+    let kept = [THEME_PREF, ONBOARDING_PREF, LOCK_DELAY_PREF]
         .into_iter()
         .filter_map(|key| {
             settings
@@ -2063,6 +2068,7 @@ mod tests {
         };
         pref("desktop.theme", "dark");
         pref("onboarding.seen", "1");
+        pref("lock.delay", "60");
         pref("desktop.sidebar", "collapsed");
         let shared = runtime
             .block_on(state.manager.set_preferences(PreferencesChange {
@@ -2097,7 +2103,13 @@ mod tests {
             shut.app_prefs.get("onboarding.seen").map(String::as_str),
             Some("1")
         );
-        assert_eq!(shut.app_prefs.len(), 2, "{:?}", shut.app_prefs);
+        // The delay before the lock comes back, or the count after an
+        // unlock runs on the default one.
+        assert_eq!(
+            shut.app_prefs.get("lock.delay").map(String::as_str),
+            Some("60")
+        );
+        assert_eq!(shut.app_prefs.len(), 3, "{:?}", shut.app_prefs);
         // And the network is the vault's own, not the default: answering
         // mainnet here sends the app to ask the open vault for mainnet
         // wallets it does not have.

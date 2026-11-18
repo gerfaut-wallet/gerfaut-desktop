@@ -71,11 +71,13 @@ const SHUT: Omit<Settings, "active_network" | "app_lock" | "app_prefs"> = {
   },
 };
 
-/** The preferences that survive the curtain, the same two the Rust side
-    keeps: the theme, so the lock screen is not painted in the wrong one,
-    and whether the welcome tour has been through, so it is not shown
-    again at every unlock. Neither says what the vault holds. */
-const LOCKED_PREFS = ["desktop.theme", "onboarding.seen"] as const;
+/** The preferences that survive the curtain, the same three the Rust
+    side keeps: the theme, so the lock screen is not painted in the wrong
+    one; whether the welcome tour has been through, so it is not shown
+    again at every unlock; and the delay before the lock comes back, so
+    the count after an unlock runs on the one chosen. None says what the
+    vault holds. */
+const LOCKED_PREFS = ["desktop.theme", "onboarding.seen", "lock.delay"] as const;
 
 interface LockState {
   /** The lock the vault holds, without its hash; null when none. */
