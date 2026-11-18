@@ -180,9 +180,12 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
                       onError: setDelayFailure,
                     });
                   }}
+                  // One write at a time: two in flight land in any
+                  // order, and the vault may keep the one not shown.
                   options={LOCK_DELAYS.map((option) => ({
                     value: String(option),
                     label: DELAY_LABEL[option],
+                    disabled: setLockDelay.isPending,
                   }))}
                 />
               </SettingRow>
