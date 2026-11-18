@@ -51,7 +51,10 @@ export function proxyOwnerNote(
     };
   }
   if (mode === "system" && owner === "other_account") {
-    return { tone: "alert", text: "Another account on this computer runs this proxy." };
+    return {
+      tone: "alert",
+      text: "Another account on this computer runs this proxy. It can see which servers Gerfaut reaches.",
+    };
   }
   return null;
 }

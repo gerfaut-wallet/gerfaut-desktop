@@ -107,7 +107,9 @@ describe("the proxy of another account", () => {
 
   it("is said in System Tor, in red, because the traffic goes through it", async () => {
     mount({ mode: "system", system_socks_owner: "other_account" });
-    const note = await screen.findByText("Another account on this computer runs this proxy.");
+    const note = await screen.findByText(
+      "Another account on this computer runs this proxy. It can see which servers Gerfaut reaches.",
+    );
     expect(note.closest("div.rounded-md")).toHaveClass("text-alert");
   });
 
