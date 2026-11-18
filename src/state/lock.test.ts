@@ -13,6 +13,7 @@ const FULL: Settings = {
   app_prefs: {
     "desktop.theme": "dark",
     "onboarding.seen": "1",
+    "lock.delay": "60",
     "desktop.sidebar": "collapsed",
   },
   electrum_certs: { "node.example:50002": "AB:CD" },
@@ -26,12 +27,19 @@ describe("the settings kept behind the lock", () => {
   it("keeps the theme and the kind of lock, and nothing of the vault", () => {
     const shut = lockedSettings(FULL);
     // What the lock screen and the first frame after it are drawn from.
-    // The Rust side keeps exactly these two as well.
+    // The Rust side keeps exactly these three as well.
     expect(shut.app_prefs["desktop.theme"]).toBe(FULL.app_prefs["desktop.theme"]);
     expect(shut.app_prefs["onboarding.seen"]).toBe(FULL.app_prefs["onboarding.seen"]);
+    // The delay before the lock comes back, or the first minutes after
+    // an unlock run on the default one.
+    expect(shut.app_prefs["lock.delay"]).toBe(FULL.app_prefs["lock.delay"]);
     expect(shut.active_network).toBe(FULL.active_network);
 
-    expect(shut.app_prefs).toEqual({ "desktop.theme": "dark", "onboarding.seen": "1" });
+    expect(shut.app_prefs).toEqual({
+      "desktop.theme": "dark",
+      "onboarding.seen": "1",
+      "lock.delay": "60",
+    });
     expect(shut.backends).toEqual({});
     expect(shut.electrum_certs).toEqual({});
     // What the lock screen has to ask for stays.
@@ -45,7 +53,7 @@ describe("the settings kept behind the lock", () => {
       ...coreCase<Settings>("Settings", "fresh"),
       active_network: FULL.active_network,
       app_lock: PIN,
-      app_prefs: { "desktop.theme": "dark", "onboarding.seen": "1" },
+      app_prefs: { "desktop.theme": "dark", "onboarding.seen": "1", "lock.delay": "60" },
     });
     // A copy, never the defaults themselves.
     shut.preferences.masked = true;

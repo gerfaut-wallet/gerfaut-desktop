@@ -14,6 +14,7 @@ import type {
   RecognizedKind,
   ScriptKind,
 } from "../lib/ipc";
+import { openFilePicker } from "../lib/excursion";
 import { NETWORK_LABEL } from "../lib/format";
 import { ipc, materialRefusal } from "../lib/ipc";
 import { useAddWallet, useSetActiveNetwork, useSyncWallet } from "../state/queries";
@@ -313,7 +314,7 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
             {/* Two other ways in, side by side: equal choices, so
                 neither takes the blue Continue holds. */}
             <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => fileRef.current?.click()} icon={FileUp}>
+              <Button variant="secondary" onClick={() => openFilePicker(fileRef.current)} icon={FileUp}>
                 Import a file
               </Button>
               <Button variant="secondary" onClick={() => setScanOpen(true)} icon={ScanLine}>

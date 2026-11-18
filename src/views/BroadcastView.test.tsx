@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BroadcastView, MAX_TRANSACTION_FILE_BYTES } from "./BroadcastView";
 import type { BroadcastStatus, Network, RecentBroadcast, TxPreview, TxWarning } from "../lib/ipc";
+import { excursionSince } from "../lib/excursion";
 import { useUi } from "../state/store";
 import { formatFiat } from "../lib/format";
 
@@ -858,6 +859,17 @@ describe("BroadcastView", () => {
       expect(screen.getAllByText("Script output").length).toBeGreaterThan(0),
     );
     expect(screen.queryByText("non-standard script")).not.toBeInTheDocument();
+  });
+
+  it("opens the file picker as an excursion, until a file is chosen", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
+    // Under "Immediately" the picker taking the focus must not lock.
+    expect(excursionSince()).not.toBeNull();
+    fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      target: { files: [] },
+    });
+    expect(excursionSince()).toBeNull();
   });
 
   it("refuses a file far too large to be a transaction without reading it", async () => {
