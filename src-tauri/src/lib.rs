@@ -537,7 +537,11 @@ async fn rename_wallet(
 #[tauri::command]
 async fn remove_wallet(state: tauri::State<'_, AppState>, id: String) -> CommandResult<()> {
     state.unlocked()?;
-    Ok(state.manager.remove_wallet(&id).await?)
+    state.manager.remove_wallet(&id).await?;
+    // The core purged the vault; what the app keeps in memory for the
+    // wallet goes with it.
+    state.live.forget_wallet(&id);
+    Ok(())
 }
 
 #[tauri::command]

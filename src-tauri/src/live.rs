@@ -93,6 +93,12 @@ pub(crate) struct Announcer {
 }
 
 impl Announcer {
+    /// Drops what is held for a wallet that was removed: it has nothing
+    /// left to announce, and what is held names its transactions.
+    pub(crate) fn forget_wallet(&mut self, wallet_id: &str) {
+        self.held.remove(wallet_id);
+    }
+
     pub(crate) fn on_event(&mut self, event: LiveEvent) -> Outcome {
         match event {
             LiveEvent::Transaction(tx) => {
@@ -143,6 +149,9 @@ impl Announcer {
 pub(crate) struct LiveAlerts {
     /// The task reading the events; present while the watch runs.
     task: tokio::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// What the task holds until a wallet's sync is over. Here rather
+    /// than in the task, so that removing a wallet can reach it.
+    announcer: std::sync::Mutex<Announcer>,
     #[cfg(target_os = "linux")]
     shown: std::sync::Mutex<Shown>,
     /// The tags this run posts payments' toasts under.
@@ -154,11 +163,33 @@ impl Default for LiveAlerts {
     fn default() -> Self {
         LiveAlerts {
             task: tokio::sync::Mutex::new(None),
+            announcer: std::sync::Mutex::new(Announcer::default()),
             #[cfg(target_os = "linux")]
             shown: std::sync::Mutex::new(Shown::default()),
             #[cfg(windows)]
             tags: crate::toast::Tags::default(),
         }
+    }
+}
+
+impl LiveAlerts {
+    fn announcer(&self) -> std::sync::MutexGuard<'_, Announcer> {
+        self.announcer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Forgets everything the app keeps in memory about a wallet that
+    /// was removed: the transactions held for its sync, and on Linux
+    /// the server ids of its notices. The notices already on screen are
+    /// the system's, and stay there.
+    pub(crate) fn forget_wallet(&self, wallet_id: &str) {
+        self.announcer().forget_wallet(wallet_id);
+        #[cfg(target_os = "linux")]
+        self.shown
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .forget_wallet(wallet_id);
     }
 }
 
@@ -180,6 +211,10 @@ pub(crate) struct Shown {
 impl Shown {
     fn server_id(&self, id: &NoticeId) -> Option<u32> {
         self.ids.get(id).copied()
+    }
+
+    fn forget_wallet(&mut self, wallet_id: &str) {
+        self.ids.retain(|id, _| id.wallet_id != wallet_id);
     }
 
     fn remember(&mut self, id: NoticeId, server_id: u32) {
@@ -352,9 +387,8 @@ async fn claim_and_announce(app: &tauri::AppHandle, report: &SyncReport) -> bool
 
 /// Reads the events until the watch stops.
 async fn run(app: tauri::AppHandle, mut events: LiveEvents) {
-    let mut announcer = Announcer::default();
     while let Some(event) = events.next().await {
-        let outcome = announcer.on_event(event);
+        let outcome = app.state::<AppState>().live.announcer().on_event(event);
         if let Some((wallet_id, held)) = outcome.announce {
             announce(&app, &wallet_id, &held).await;
         }
@@ -418,6 +452,8 @@ pub(crate) async fn apply(app: &tauri::AppHandle) {
     match (wanted, task.is_some()) {
         (true, false) => {
             if let Ok(events) = state.manager.live_start().await {
+                // Each run starts with nothing held.
+                *state.live.announcer() = Announcer::default();
                 *task = Some(tauri::async_runtime::spawn(run(app.clone(), events)));
                 let _ = app.emit(EVENT_STATUS, ());
             }
@@ -667,6 +703,56 @@ mod tests {
             report: report("w1", vec![], vec![]),
         });
         assert_eq!(later.announce, None);
+    }
+
+    /// A wallet that is removed while its sync is held leaves nothing
+    /// to announce, and the wallets that stay keep what they hold.
+    #[test]
+    fn a_removed_wallet_leaves_nothing_held() {
+        let alerts = LiveAlerts::default();
+        let hold = |wallet_id: &str, txid: &str| {
+            alerts.announcer().on_event(LiveEvent::Transaction(tx(
+                wallet_id,
+                txid,
+                TxStage::Mempool,
+            )));
+        };
+        hold("w1", "a");
+        hold("w2", "b");
+        alerts.forget_wallet("w1");
+
+        let synced = |wallet_id: &str| {
+            alerts.announcer().on_event(LiveEvent::WalletSynced {
+                report: report(wallet_id, vec![], vec![]),
+            })
+        };
+        assert_eq!(synced("w1").announce, None);
+        assert_eq!(
+            synced("w2").announce.map(|(_, held)| held.first.len()),
+            Some(1)
+        );
+    }
+
+    /// The server ids of a removed wallet's notices are forgotten, the
+    /// others kept: a later notice of a payment that stays still
+    /// replaces its pending one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_removed_wallet_leaves_no_server_id() {
+        let alerts = LiveAlerts::default();
+        let id = |wallet_id: &str| NoticeId {
+            wallet_id: wallet_id.to_owned(),
+            txid: "a".to_owned(),
+        };
+        {
+            let mut shown = alerts.shown.lock().unwrap();
+            shown.remember(id("w1"), 11);
+            shown.remember(id("w2"), 12);
+        }
+        alerts.forget_wallet("w1");
+        let shown = alerts.shown.lock().unwrap();
+        assert_eq!(shown.server_id(&id("w1")), None);
+        assert_eq!(shown.server_id(&id("w2")), Some(12));
     }
 
     /// A flood of wallet ids never grows the map without end.
