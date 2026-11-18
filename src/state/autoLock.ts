@@ -107,10 +107,24 @@ export function useAutoLock(): void {
     // A gesture after an absence is the one that comes back: the time
     // is checked before it is taken as Gerfaut in use, or a key pressed
     // on return would move the count on before the lock had its say.
+    // True when it locked.
     const note = () => {
       const at = stamp();
-      if (expired(at)) useLock.getState().lockNow();
-      else if (at.mono - last.mono >= NOTE_EVERY_MS) last = at;
+      if (expired(at)) {
+        useLock.getState().lockNow();
+        return true;
+      }
+      if (at.mono - last.mono >= NOTE_EVERY_MS) last = at;
+      return false;
+    };
+    // The key or the press that finds the delay run out locks, and goes
+    // no further: Enter on a focused button, or a letter in a field,
+    // would otherwise act on the app the lock is falling over.
+    const noteAction = (event: Event) => {
+      if (note()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
     const noteMove = () => {
       if (document.hasFocus()) note();
@@ -129,7 +143,10 @@ export function useAutoLock(): void {
       else last = stamp();
     });
 
-    const gestures = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
+    // Not passive: the one that locks is cancelled.
+    const actions = ["keydown", "pointerdown"] as const;
+    for (const name of actions) window.addEventListener(name, noteAction, { capture: true });
+    const gestures = ["wheel", "touchstart"] as const;
     for (const name of gestures) window.addEventListener(name, note, { capture: true, passive: true });
     window.addEventListener("pointermove", noteMove, { capture: true, passive: true });
     window.addEventListener("blur", away);
@@ -139,6 +156,7 @@ export function useAutoLock(): void {
     const timer = setInterval(check, CHECK_EVERY_MS);
 
     return () => {
+      for (const name of actions) window.removeEventListener(name, noteAction, { capture: true });
       for (const name of gestures) window.removeEventListener(name, note, { capture: true });
       window.removeEventListener("pointermove", noteMove, { capture: true });
       window.removeEventListener("blur", away);

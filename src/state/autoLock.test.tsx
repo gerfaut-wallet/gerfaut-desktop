@@ -163,6 +163,40 @@ describe("locking when away", () => {
     expect(locked()).toBe(true);
   });
 
+  it("keeps the key or the press that locks from reaching the app", () => {
+    mount("60");
+    const reached: string[] = [];
+    const listen = (event: Event) => reached.push(event.type);
+    document.addEventListener("keydown", listen);
+    document.addEventListener("pointerdown", listen);
+    // Sent at the page, so it passes the window on the way down.
+    const send = (event: Event) => {
+      act(() => {
+        document.body.dispatchEvent(event);
+      });
+      return event;
+    };
+
+    // In use: the gesture goes on to the app untouched.
+    const key = send(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(key.defaultPrevented).toBe(false);
+
+    act(() => vi.setSystemTime(Date.now() + 120_000));
+    const enter = send(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(locked()).toBe(true);
+    expect(enter.defaultPrevented).toBe(true);
+
+    act(() => useLock.setState({ locked: false }));
+    act(() => vi.setSystemTime(Date.now() + 120_000));
+    const press = send(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    expect(locked()).toBe(true);
+    expect(press.defaultPrevented).toBe(true);
+
+    expect(reached).toEqual(["keydown"]);
+    document.removeEventListener("keydown", listen);
+    document.removeEventListener("pointerdown", listen);
+  });
+
   it("locks when the clock is turned back", () => {
     // Turned back by less than the time gone by: the wall clock still
     // says time passed, only less than the monotonic one.
