@@ -6,8 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- While its window is open and unlocked, Gerfaut syncs your wallets again every 10 minutes. It used to sync once at startup, then only when Live heard a transaction. A sync that fails is tried again 10 minutes later.
+- The sidebar says when your wallets last synced, under "Sync all", on every page, such as "Synced 2 min ago". With several wallets, it dates the one synced longest ago. After a failed sync it reads "Sync failed" above the date of the last sync. With the sidebar folded, the date is in the tooltip of the sync button.
+
 ### Changed
 
+- A sync more than 30 minutes old is written in amber behind a clock, in the sidebar, under the title of Transactions and UTXOs, and on the "Last sync" row of the Overview. With the sidebar folded, an old or failed sync puts a small amber mark on the sync icon.
+- After a failed sync, the "Last sync" row of the Overview still says when the last sync went through, such as "Last synced 4 min ago", above the reason.
+- The times of the sync lines, such as "2 min ago", move on while a page stays open. They used to keep the value they were first drawn with.
+- On the Policy page, the pill of a path under a relative lock keeps to the count, such as "1 of 3 coins unlocked". How long the next coin waits stays on the "Next coin" line, which reads "known after the first sync" until the wallet has synced once. Coins one block away from unlocking get a line of their own, such as "1 waiting for a block". The pill used to say all of it at once.
 - Dialogs, select lists, switches and choice rows now use Radix primitives. In a select list, typing the first letters of an option jumps to it, and the list opens above its field when there is no room below. While a dialog is open, screen readers no longer reach the rest of the window.
 - Help lines that repeated a label or a title are gone from Settings, Receive, Broadcast, Export and Transactions.
 - Every page has the same header. The title lines up with the left edge of the cards and sits at the same height from one page to the next.
@@ -25,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- With no network, a sync fails and says so at once. It used to stay on "Syncing…" until the system saw a network again, even for a node on the same machine.
 - During the first sync of a wallet, the Overview says "Syncing…" and shows a dash in place of the balance and of the counts. It used to show a balance of zero, "Not synced yet.", "Last sync never" and "No transactions yet". The dash also shows beside the title of Transactions and UTXOs, and under the name of the wallet in the sidebar. The two lists say "Syncing…" as well, where they said "No transactions yet" and "No unspent outputs".
 - In the dark theme, a radio button that was not selected showed as a dark disc with no ring in Settings › Network, and the "Received" arrow had lost its square background.
 - At the smallest window width, the tabs of Settings wrap onto a second line. "Backup & sync" used to be cut at the edge and "About" was out of sight.
