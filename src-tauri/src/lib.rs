@@ -1219,8 +1219,8 @@ pub(crate) struct Startup(std::sync::Mutex<Option<CommandError>>);
 fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
     let data_dir =
         data_dir(app).map_err(|e| internal(format!("no data directory for the vault: {e}")))?;
-    // Closed to other accounts before anything is written there, the
-    // vault key and the vault included.
+    // Closed to other accounts before the vault is written there. The
+    // vault key is not: it lives in the credential store.
     #[cfg(unix)]
     if let Err(error) = restrict_data_dir(&data_dir) {
         eprintln!(
