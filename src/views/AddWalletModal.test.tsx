@@ -88,9 +88,6 @@ describe("AddWalletModal", () => {
     useUi.setState({ addWalletOpen: false });
   });
 
-  /** The webview offers back what was typed in a field before: the
-      material and the name of a wallet are kept out of that memory,
-      and the material out of the spell checker. */
   /** The line under the button and the picker's filter name the same
       extensions, and the line is the button's description: in sight,
       and said with it to a keyboard or a screen reader. */
@@ -111,6 +108,9 @@ describe("AddWalletModal", () => {
     expect(new Set(named)).toEqual(new Set(filtered));
   });
 
+  /** The webview offers back what was typed in a field before: the
+      material and the name of a wallet are kept out of that memory,
+      and the material out of the spell checker. */
   it("keeps the material and the name out of the webview's memory", async () => {
     mockIPC((cmd) => (cmd === "parse_input" ? PARSED_TPUB : undefined));
     useUi.setState({ addWalletOpen: true });

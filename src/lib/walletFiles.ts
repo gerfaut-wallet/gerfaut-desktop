@@ -44,12 +44,6 @@ export const WALLET_FILE_ACCEPT = [
 ].join(",");
 
 /** The line under "Import a file": each content, then its extensions. */
-export const WALLET_FILE_HINT = `Reads ${orList(
+export const WALLET_FILE_HINT = `Reads ${new Intl.ListFormat("en", { type: "disjunction" }).format(
   WALLET_FILES.map((file) => `${file.holds} (${file.extensions.join(", ")})`),
 )}.`;
-
-/** "a, b, or c"; "a or b"; "a". */
-function orList(items: readonly string[]): string {
-  if (items.length < 3) return items.join(" or ");
-  return `${items.slice(0, -1).join(", ")}, or ${items[items.length - 1]}`;
-}
