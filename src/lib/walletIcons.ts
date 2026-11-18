@@ -35,8 +35,9 @@ const DRAWN_IDS: readonly WalletIconId[] = Object.keys(DRAWN_WALLET_ICONS) as Dr
 const DEVICES = Object.fromEntries(
   Object.entries(DRAWN_WALLET_ICONS).map(([id, { label, node }]) => [
     id,
-    // The kebab name gives the `lucide lucide-<name>` class Lucide's own carry.
-    { icon: createLucideIcon(id.replaceAll("_", "-"), [...node]), label },
+    // Prefixed, so its `lucide-device-<name>` class never meets one of
+    // Lucide's own (Lucide has a calculator too).
+    { icon: createLucideIcon(`device-${id.replaceAll("_", "-")}`, [...node]), label },
   ]),
 ) as Record<DrawnWalletIconId, IconEntry>;
 
@@ -52,7 +53,7 @@ export const WALLET_ICON_LABEL = Object.fromEntries(
   WALLET_ICONS.map((id) => [id, ENTRIES[id].label]),
 ) as Record<WalletIconId, string>;
 
-/** The picker's two sections, each in the core's order. */
+/** The picker's two sections, each in the order of `WALLET_ICONS`. */
 export const WALLET_ICON_SECTIONS: readonly { title: string; icons: readonly WalletIconId[] }[] = [
   { title: "Symbols", icons: WALLET_ICONS.filter((id) => !DRAWN_IDS.includes(id)) },
   { title: "Devices", icons: WALLET_ICONS.filter((id) => DRAWN_IDS.includes(id)) },

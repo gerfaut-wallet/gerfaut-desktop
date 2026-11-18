@@ -73,6 +73,7 @@ export function WalletIconPicker({
   const [open, setOpen] = useState(false);
   const [above, setAbove] = useState(false);
   const [alignLeft, setAlignLeft] = useState(false);
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const groupId = useId();
@@ -83,17 +84,21 @@ export function WalletIconPicker({
   };
 
   // Placed before it paints: under the action when it fits, above it
-  // when only that side does, else on whichever side has more room.
+  // when only that side does, else on whichever side has more room,
+  // cut to that room and scrolled inside, so no row is out of reach.
   useLayoutEffect(() => {
     const root = rootRef.current;
     const group = groupRef.current;
     if (!open || !root || !group) return;
     const anchor = root.getBoundingClientRect();
-    const height = group.offsetHeight;
+    const height = group.scrollHeight;
     const bounds = visibleBounds(root);
     const below = bounds.bottom - anchor.bottom - EDGE;
     const over = anchor.top - bounds.top - EDGE;
-    setAbove(height > below && over > below);
+    const up = height > below && over > below;
+    const room = up ? over : below;
+    setAbove(up);
+    setMaxHeight(height > room ? room : undefined);
     setAlignLeft(anchor.right - group.offsetWidth < bounds.left + EDGE);
   }, [open]);
 
@@ -168,8 +173,9 @@ export function WalletIconPicker({
           role="radiogroup"
           aria-label={`Icon of ${name}`}
           onKeyDown={onKeyDown}
+          style={maxHeight === undefined ? undefined : { maxHeight }}
           className={clsx(
-            "absolute z-30 flex flex-col gap-2 rounded-md border border-border bg-surface p-1.5 shadow-overlay",
+            "absolute z-30 flex flex-col gap-2 overflow-y-auto rounded-md border border-border bg-surface p-1.5 shadow-overlay",
             above ? "bottom-full mb-1.5" : "top-full mt-1.5",
             alignLeft ? "left-0" : "right-0",
           )}

@@ -1,7 +1,7 @@
 // The wallet icons drawn for this app, in Lucide's grammar: a 24 unit
 // box, stroked at 1.5 with round caps and joins, never filled, so
-// lucide-react renders them like any of its own.
-// Generated from the drawings; change a drawing, not this file.
+// lucide-react renders them like any of its own. The same drawings as
+// the mobile app's, each written out as SVG elements.
 
 import type { IconNode } from "lucide-react";
 

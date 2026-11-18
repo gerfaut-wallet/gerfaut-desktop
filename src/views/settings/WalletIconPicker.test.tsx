@@ -101,11 +101,28 @@ describe("WalletIconPicker", () => {
       const top = this.getAttribute("aria-expanded") !== null || this.querySelector("[aria-expanded]") ? 600 : 0;
       return { top, bottom: top + 32, left: 600, right: 700, width: 100, height: 32, x: 600, y: top } as DOMRect;
     });
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(300);
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(362);
     vi.spyOn(window, "innerHeight", "get").mockReturnValue(640);
     const { group } = await openPicker();
     expect(group).toHaveClass("bottom-full");
     expect(group).not.toHaveClass("top-full");
+    // It fits above: nothing is cut.
+    expect(group.style.maxHeight).toBe("");
+  });
+
+  it("is cut to the larger side and scrolls when neither side holds it", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The action halfway down a 400px high window: 192px below, 172 above.
+      const top = this.getAttribute("aria-expanded") !== null || this.querySelector("[aria-expanded]") ? 180 : 0;
+      return { top, bottom: top + 32, left: 600, right: 700, width: 100, height: 32, x: 600, y: top } as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(362);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(400);
+    const { group } = await openPicker();
+    expect(group).toHaveClass("top-full");
+    expect(group.style.maxHeight).toBe("180px");
+    expect(group).toHaveClass("overflow-y-auto");
   });
 });
