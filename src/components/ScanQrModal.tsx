@@ -1,7 +1,7 @@
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 import type { InputWarning, QrProgress } from "../lib/ipc";
-import { excursion } from "../lib/excursion";
+import { beginExcursion } from "../lib/excursion";
 import { ipc, isCommandError, materialRefusal } from "../lib/ipc";
 import { Modal } from "./Modal";
 
@@ -243,12 +243,14 @@ export function ScanQrModal({
     };
 
     // The system may first ask whether Gerfaut can use the camera, in a
-    // window of its own: the wait for the answer is an excursion.
+    // window of its own, and the scanner is Gerfaut in use while it
+    // shows: an excursion from the question to the scanner closing,
+    // whether the answer ever comes or not.
     const devices = navigator.mediaDevices;
+    const endExcursion = devices ? beginExcursion() : () => {};
     if (devices) {
-      void excursion(() =>
-        devices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }),
-      )
+      void devices
+        .getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } })
         .then((media) => {
           const video = videoRef.current;
           // A stream for an opening already over is turned off at once,
@@ -276,6 +278,7 @@ export function ScanQrModal({
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((track) => track.stop());
       release();
+      endExcursion();
     };
   }, [open]);
 

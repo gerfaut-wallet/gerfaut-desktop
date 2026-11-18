@@ -1,4 +1,5 @@
-// The windows Gerfaut opens itself: a file dialog, a save dialog.
+// The windows Gerfaut opens itself: a file dialog, a save dialog, and
+// the camera while the scanner shows it.
 //
 // While one is open the window loses the focus and nobody touches it,
 // and neither is someone leaving the desk: the auto-lock reads neither
@@ -25,17 +26,29 @@ export function onExcursionEnd(listener: (startedAt: Stamp) => void): () => void
   return () => ends.delete(listener);
 }
 
-/** Runs `run`, which opens a window of its own, as an excursion: from
-    the call to its answer, however it ends. */
-export async function excursion<T>(run: () => Promise<T>): Promise<T> {
+/** Starts an excursion, and hands back what ends it. Ending it twice
+    is ending it once. */
+export function beginExcursion(): () => void {
   if (open++ === 0) since = stamp();
-  try {
-    return await run();
-  } finally {
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
     if (--open === 0 && since !== null) {
       const startedAt = since;
       since = null;
       for (const listener of ends) listener(startedAt);
     }
+  };
+}
+
+/** Runs `run`, which opens a window of its own, as an excursion: from
+    the call to its answer, however it ends. */
+export async function excursion<T>(run: () => Promise<T>): Promise<T> {
+  const end = beginExcursion();
+  try {
+    return await run();
+  } finally {
+    end();
   }
 }

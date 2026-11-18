@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { beginExcursion, excursionSince, onExcursionEnd } from "./excursion";
 import { OPENS_A_WINDOW } from "./ipc";
 
 const files = import.meta.glob(["../../src-tauri/src/lib.rs"], {
@@ -25,5 +26,23 @@ describe("the windows Gerfaut opens itself", () => {
     // A new one left out would lock the window behind its own dialog
     // under "Immediately", and count the time spent in it as away.
     expect(commandsOpeningADialog(lib)).toEqual([...OPENS_A_WINDOW].sort());
+  });
+});
+
+describe("an excursion begun by hand", () => {
+  it("ends once, however often its end is called", () => {
+    const ended = vi.fn();
+    const stop = onExcursionEnd(ended);
+    const end = beginExcursion();
+    const other = beginExcursion();
+    end();
+    end();
+    // The second is still open: a double end must not close it.
+    expect(excursionSince()).not.toBeNull();
+    expect(ended).not.toHaveBeenCalled();
+    other();
+    expect(excursionSince()).toBeNull();
+    expect(ended).toHaveBeenCalledTimes(1);
+    stop();
   });
 });

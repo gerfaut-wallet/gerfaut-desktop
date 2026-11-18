@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { excursionSince } from "../lib/excursion";
 import type { QrProgress } from "../lib/ipc";
 import { ScanQrModal } from "./ScanQrModal";
 
@@ -549,6 +550,30 @@ describe("ScanQrModal", () => {
     });
 
     expect(track.stop).toHaveBeenCalled();
+  });
+
+  /** The camera's question and the scanner after it are Gerfaut in
+      use, an answer that never comes included: the auto-lock reads
+      neither as time away, until the scanner closes. */
+  it("is an excursion from the camera's question until the scanner closes", async () => {
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockReturnValue(new Promise<MediaStream>(() => {}));
+    mockAssembly(() => ({ format: "plain", received: 1, total: 1, complete: false, text: null, warnings: [] }));
+    const { rerender } = render(<ScanQrModal open onClose={vi.fn()} onScan={vi.fn()} />);
+    await waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled());
+    expect(excursionSince()).not.toBeNull();
+
+    rerender(<ScanQrModal open={false} onClose={vi.fn()} onScan={vi.fn()} />);
+    expect(excursionSince()).toBeNull();
+  });
+
+  it("stays an excursion while the camera shows", async () => {
+    mockAssembly(() => ({ format: "plain", received: 1, total: 1, complete: false, text: null, warnings: [] }));
+    const { rerender } = render(<ScanQrModal open onClose={vi.fn()} onScan={vi.fn()} />);
+    expect(await screen.findByTestId("viewfinder")).toBeInTheDocument();
+    expect(excursionSince()).not.toBeNull();
+
+    rerender(<ScanQrModal open={false} onClose={vi.fn()} onScan={vi.fn()} />);
+    expect(excursionSince()).toBeNull();
   });
 
   /** The same answer, landing in a scanner opened again meanwhile: the
