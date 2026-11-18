@@ -2,8 +2,9 @@
 # one path per line, relative to usr/lib, sorted as LC_ALL=C sort does.
 # rewrite_appimage in reproducible/targets/linux.sh compares the AppDir
 # with this list once the Wayland libraries are out, and stops the build
-# on one file more or one less. Lines that start with # and blank lines
-# are not part of the list.
+# on one file more or one less. The comment lines and blank lines of
+# this header are not part of the list; keep comments here, the list a
+# failed build writes into build-info starts again from this header.
 #
 # Why a list: AppRun puts usr/lib first on LD_LIBRARY_PATH, so a library
 # here is loaded in place of the system's, by Gerfaut and by every

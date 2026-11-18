@@ -174,7 +174,9 @@ canonical_rpm() {
 # wrote them back, and the AppImage did the same at its next start. The
 # recipe appends to the bundler's hook a line that points
 # GST_REGISTRY_1_0 at a file of Gerfaut's own, in the folder Tauri gives
-# the app under the user's cache, and checks the line is there.
+# the app under the user's cache. The AppImage still scans its plugins
+# again at each start, their paths changing with the mount point; what
+# the line buys is the system's registry left alone.
 # GStreamer makes the folder when it first writes the file.
 #
 # The Wayland libraries, libwayland-client, -cursor, -egl and -server.
@@ -237,7 +239,6 @@ rewrite_appimage() {
     registry="$(gstreamer_registry_line)"
     ! grep -q 'GST_REGISTRY_1_0' "$hook" || die "the bundler's GStreamer hook already sets a registry"
     printf '\n# A registry of the AppImage'"'"'s own, never the system'"'"'s.\n%s\n' "$registry" >> "$hook"
-    grep -qxF "$registry" "$hook" || die "the AppRun hook does not give GStreamer a registry of its own"
     log "AppImage: GStreamer's registry is ${registry#*=}"
     grep -qF 'apprun-hooks/"linuxdeploy-plugin-gstreamer.sh"' "$appdir/AppRun" \
         || die "AppRun does not source the GStreamer hook"

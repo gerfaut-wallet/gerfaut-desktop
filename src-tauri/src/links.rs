@@ -17,9 +17,8 @@
 //! symbol version, and no browser opened, without a word. The GStreamer
 //! hook also points `GST_REGISTRY_1_0` at the AppImage's own registry,
 //! in the user's cache: a browser built on GStreamer would write the
-//! system's plugins into it, and the app would scan its own again at its
-//! next start. Only the child is cleaned: the app keeps the libraries
-//! it was bundled with.
+//! system's plugins into it instead of the system's registry. Only the
+//! child is cleaned: the app keeps the libraries it was bundled with.
 
 use crate::{CommandError, CommandResult};
 
