@@ -378,6 +378,33 @@ const certificateReport = tagged<ipc.CertificateReport>("CertificateReport")("st
   unreachable: { host: str, detail: str },
 });
 
+const backendProblem: Schema<ipc.BackendProblem> = literal(
+  "BackendProblem",
+  "host_not_found",
+  "refused",
+  "no_answer",
+  "tor",
+  "not_tls",
+  "needs_tls",
+  "certificate",
+  "not_electrum",
+  "not_esplora",
+  "another_network",
+  "bad_chain",
+  "server_refused",
+  "failed",
+);
+const backendCheck = tagged<ipc.BackendCheck>("BackendCheck")("outcome", {
+  reached: { host: str, height: num, software: nullable(str), tor: bool, millis: num },
+  failed: {
+    host: str,
+    problem: backendProblem,
+    detail: str,
+    server_network: nullable(network),
+    tor: bool,
+  },
+});
+
 // --- prices and preferences ------------------------------------------------
 
 const priceSource: Schema<ipc.PriceSource> = literal("PriceSource", "mempool_space", "coingecko");
@@ -716,9 +743,6 @@ interface Away {
   away: string;
 }
 
-const NO_CONNECTION_CHECK_YET =
-  "the core can check a backend before it is saved; this app has no command or screen for that yet";
-
 const LIVE_STAYS_IN_RUST =
   "the live watch runs on the Rust side of this app (src-tauri/src/live.rs), which posts the notifications; the window hears its status only";
 
@@ -730,9 +754,9 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   AddressList: addressList,
   AddressRow: addressRow,
   AppLock: appLock,
-  BackendCheck: { away: NO_CONNECTION_CHECK_YET },
+  BackendCheck: backendCheck,
   BackendConfig: backendConfig,
-  BackendProblem: { away: NO_CONNECTION_CHECK_YET },
+  BackendProblem: backendProblem,
   BackupBackendPreview: backupBackendPreview,
   BackupBundle: backupBundle,
   BackupOptions: backupOptions,

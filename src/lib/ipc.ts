@@ -669,6 +669,49 @@ export type CertificateReport = { host: string } & (
   | { status: "unreachable"; detail: string }
 );
 
+/** What stands between a saved backend and a working one, mirroring
+    `BackendProblem` in gerfaut-core: named for what the person has to
+    change. */
+export type BackendProblem =
+  | "host_not_found"
+  | "refused"
+  | "no_answer"
+  | "tor"
+  | "not_tls"
+  | "needs_tls"
+  | "certificate"
+  | "not_electrum"
+  | "not_esplora"
+  | "another_network"
+  | "bad_chain"
+  | "server_refused"
+  | "failed";
+
+/** What testing the stored backend of a network found, mirroring
+    `BackendCheck` in gerfaut-core. `host` is the server that answered,
+    or the last one tried: `host:port`, or a host alone. */
+export type BackendCheck =
+  | {
+      outcome: "reached";
+      host: string;
+      height: number;
+      /** What an Electrum server says it runs; null for Esplora. */
+      software: string | null;
+      tor: boolean;
+      millis: number;
+    }
+  | {
+      outcome: "failed";
+      host: string;
+      problem: BackendProblem;
+      /** The core's words on it. */
+      detail: string;
+      /** The network the server follows, with `another_network` when
+          the core knows it. */
+      server_network: Network | null;
+      tor: boolean;
+    };
+
 export type PriceSource = "mempool_space" | "coingecko";
 
 /** A display currency, by the identifier gerfaut-core names it with
@@ -1217,6 +1260,9 @@ export const ipc = {
   setActiveNetwork: (network: Network) => invoke<void>("set_active_network", { network }),
   setBackend: (network: Network, config: BackendConfig) =>
     invoke<void>("set_backend", { network, config }),
+  /** Tests the backend stored for `network`, as a sync reaches it.
+      Through Tor it can take a couple of minutes. */
+  checkBackend: (network: Network) => invoke<BackendCheck>("check_backend", { network }),
   setGapLimit: (gapLimit: number) => invoke<void>("set_gap_limit", { gapLimit }),
   inspectCertificate: (url: string) => invoke<CertificateReport>("inspect_certificate", { url }),
   /** The backend and the certificate accepted for its Electrum server,

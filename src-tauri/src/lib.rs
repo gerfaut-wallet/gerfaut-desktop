@@ -9,9 +9,9 @@ use gerfaut_core::WalletManager;
 use gerfaut_core::backup::{
     BackupBundle, BackupOptions, BackupPreview, ImportChoices, ImportReport,
 };
-use gerfaut_core::chain::BackendConfig;
 use gerfaut_core::chain::connect::ScannedBackend;
 use gerfaut_core::chain::tor::{TorRoute, TorSettings, TorStatus};
+use gerfaut_core::chain::{BackendCheck, BackendConfig};
 use gerfaut_core::error::CoreError;
 use gerfaut_core::input::qr::{QrProgress, QrScans};
 use gerfaut_core::input::{DerivationChoice, ImportOptions, ParsedInput, ScriptKind};
@@ -647,6 +647,18 @@ async fn set_backend(
 ) -> CommandResult<()> {
     state.unlocked()?;
     Ok(state.manager.set_backend(network, config).await?)
+}
+
+/// Tests the backend stored for `network` the way a sync reaches it:
+/// the certificates accepted, Tor for an onion. Reads only; the settings
+/// screen runs it after every save, and on request.
+#[tauri::command]
+async fn check_backend(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<BackendCheck> {
+    state.unlocked()?;
+    Ok(state.manager.check_backend(network).await?)
 }
 
 #[tauri::command]
@@ -1467,6 +1479,7 @@ pub fn run() {
             get_settings,
             set_active_network,
             set_backend,
+            check_backend,
             set_gap_limit,
             inspect_certificate,
             set_backend_trusting,
