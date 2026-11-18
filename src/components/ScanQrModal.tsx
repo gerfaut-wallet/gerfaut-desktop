@@ -1,6 +1,7 @@
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 import type { InputWarning, QrProgress } from "../lib/ipc";
+import { excursion } from "../lib/excursion";
 import { ipc, isCommandError, materialRefusal } from "../lib/ipc";
 import { Modal } from "./Modal";
 
@@ -241,27 +242,33 @@ export function ScanQrModal({
       if (!done) raf = requestAnimationFrame(tick);
     };
 
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } })
-      .then((media) => {
-        const video = videoRef.current;
-        // A stream for an opening already over is turned off at once,
-        // or the camera and its light stay on with no scanner to show.
-        if (cancelled || !video) {
-          media.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        stream = media;
-        video.srcObject = media;
-        void video.play();
-        setState({ phase: "scanning" });
-        raf = requestAnimationFrame(tick);
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        const name = error instanceof DOMException ? error.name : "";
-        setState({ phase: name === "NotAllowedError" ? "denied" : "unavailable" });
-      });
+    // The system may first ask whether Gerfaut can use the camera, in a
+    // window of its own: the wait for the answer is an excursion.
+    const devices = navigator.mediaDevices;
+    if (devices) {
+      void excursion(() =>
+        devices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }),
+      )
+        .then((media) => {
+          const video = videoRef.current;
+          // A stream for an opening already over is turned off at once,
+          // or the camera and its light stay on with no scanner to show.
+          if (cancelled || !video) {
+            media.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          stream = media;
+          video.srcObject = media;
+          void video.play();
+          setState({ phase: "scanning" });
+          raf = requestAnimationFrame(tick);
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          const name = error instanceof DOMException ? error.name : "";
+          setState({ phase: name === "NotAllowedError" ? "denied" : "unavailable" });
+        });
+    }
 
     return () => {
       cancelled = true;

@@ -1,7 +1,8 @@
 // Typed bridge to the Rust commands. The shapes mirror gerfaut-core's
 // serde DTOs one to one; if a field changes there, it changes here.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { excursion } from "./excursion";
 import type { Unit } from "./format";
 
 export type Network = "mainnet" | "signet" | "testnet4" | "regtest";
@@ -1090,6 +1091,22 @@ export function failureMessage(failure: { kind?: unknown; message: string }): st
 }
 
 // --- commands ----------------------------------------------------------
+
+/** The commands that put a window of the system in front of Gerfaut, a
+    file dialog or a save dialog, while they wait for its answer. The
+    auto-lock does not read the time spent in one as an absence. */
+export const OPENS_A_WINDOW: ReadonlySet<string> = new Set([
+  "export_transactions_csv",
+  "pick_backup_file",
+  "save_backup_file",
+]);
+
+/** Every command goes through here, so one that opens a window is
+    always called as an excursion, whoever calls it. */
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const call = () => tauriInvoke<T>(cmd, args);
+  return OPENS_A_WINDOW.has(cmd) ? excursion(call) : call();
+}
 
 export const ipc = {
   /** What kept the vault shut at startup; null when it opened. */
