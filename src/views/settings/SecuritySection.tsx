@@ -168,7 +168,7 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
             <div>
               <SettingRow
                 title="Lock when away"
-                hint="Counted from your last key or click in Gerfaut. Immediately also locks when you switch windows."
+                hint="Counted from your last key or click in Gerfaut. Immediately also locks when you switch to another window, except a file dialog or the QR scanner that Gerfaut opened."
               >
                 <Segmented
                   label="Lock when away"
