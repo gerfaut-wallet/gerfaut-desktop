@@ -6,11 +6,11 @@
 // slows repeated guesses down; this store holds only whether the lock
 // screen is showing.
 //
-// Gerfaut asks for the secret when it opens and stays open until the
-// window is closed. There is no delay to pick and no idle clock: a
-// lock that fires while its owner reads a transaction teaches them to
-// turn it off. Ctrl+L is how someone leaving the desk draws the
-// curtain again.
+// Gerfaut asks for the secret when it opens, and again once its owner
+// has been away: the delay they chose, counted from their last gesture
+// in the window (`state/autoLock`). The count lives in memory alone, so
+// a window closed and opened again is always locked. Ctrl+L is how
+// someone leaving the desk draws the curtain at once.
 //
 // The curtain falls in two places. Here, so nothing of a wallet is in
 // the tree; and in the core, told through `lock_app`, so the vault
@@ -128,8 +128,8 @@ export const useLock = create<LockState>((set, get) => ({
   },
 }));
 
-/** Ctrl+L: the only way back to the lock screen short of closing the
-    window. Bound while a lock exists and the app is open — on the lock
+/** Ctrl+L: the way back to the lock screen without waiting for the
+    delay. Bound while a lock exists and the app is open — on the lock
     screen itself the shortcut has nothing left to do. */
 export function useLockShortcut(): void {
   const lock = useLock((state) => state.lock);

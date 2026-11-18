@@ -9,6 +9,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { useLiveEvents } from "./state/live";
 import { useSyncRefresh } from "./state/syncRefresh";
 import { useSyncEvents, useSyncingAny } from "./state/walletSync";
+import { useAutoLock } from "./state/autoLock";
 import { isLockedError, lockedSettings, useLock, useLockShortcut } from "./state/lock";
 import { useUpdateCheck } from "./state/update";
 import { LockScreen } from "./views/LockScreen";
@@ -85,6 +86,7 @@ export default function App() {
   const syncLock = useLock((state) => state.syncFromSettings);
   const canvas = useRef<HTMLDivElement>(null);
   useLockShortcut();
+  useAutoLock();
   useFollowSystemTheme();
 
   // Both of these read the vault, and both have to land before the
