@@ -154,16 +154,30 @@ const MAX_STEM_CHARS: usize = 200;
 const MAX_EXTENSION_CHARS: usize = 16;
 
 /// Reduces a suggested file name to a bare name: anything before a
-/// separator goes, so do the characters no file system accepts, an
-/// overlong stem is cut, and what is left falls back when it is empty
+/// separator goes, so do the characters no file system accepts and the
+/// ones that reorder what is shown (a name that reads `report.csv` in
+/// the dialog and ends in `.exe`), an overlong stem is cut, and what is left falls back when it is empty
 /// or when Windows would read it as a device rather than a file.
 fn bare_file_name(suggested: &str, fallback: &str) -> String {
+    /// The text direction marks, embeddings, overrides and isolates:
+    /// format characters (Cf), which `is_control` does not cover.
+    fn changes_direction(c: char) -> bool {
+        matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    }
+
     let name: String = suggested
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .filter(|c| {
+            !c.is_control()
+                && !changes_direction(*c)
+                && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+        })
         .collect();
     let name = capped(name.trim().trim_end_matches(['.', ' ']));
     if name.is_empty() || is_device_name(&name) {
@@ -1920,6 +1934,34 @@ mod tests {
     fn characters_no_file_system_takes_are_dropped() {
         assert_eq!(bare_file_name("a:b*c?d\"e<f>g|h.csv", "x"), "abcdefgh.csv");
         assert_eq!(bare_file_name("trailing dots... ", "x"), "trailing dots");
+    }
+
+    /// A right-to-left override turns `report\u{202e}vsc.exe` into what
+    /// reads as `reportexe.csv` in a dialog: the controls never reach
+    /// the name, whatever their place in it.
+    #[test]
+    fn characters_that_reorder_the_name_are_dropped() {
+        assert_eq!(
+            bare_file_name("report\u{202e}vsc.exe", "x"),
+            "reportvsc.exe"
+        );
+        assert_eq!(
+            bare_file_name("\u{200f}a\u{200e}b\u{61c}.csv", "x"),
+            "ab.csv"
+        );
+        for c in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+            assert_eq!(
+                bare_file_name(&format!("a{c}b.csv"), "x"),
+                "ab.csv",
+                "{c:?}"
+            );
+        }
+        assert_eq!(bare_file_name("\u{202e}\u{2066}", "x"), "x");
+        // Letters of a right-to-left script are names like any other.
+        assert_eq!(
+            bare_file_name("\u{5d3}\u{5d5}\u{5d7}.csv", "x"),
+            "\u{5d3}\u{5d5}\u{5d7}.csv"
+        );
     }
 
     #[test]
