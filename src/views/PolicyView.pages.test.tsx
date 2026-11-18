@@ -79,7 +79,8 @@ describe("the Policy page of a wallet the core read", () => {
       "Key A 3442193e",
       "Key B 5c1bd648",
       "Recovery",
-      "[pending clock] 1 of 3 coins unlocked · next in 2 days · 1 waiting for a block",
+      "[pending clock] 1 of 3 coins unlocked",
+      "1 waiting for a block",
       "Key C, Key D and a wait of 4\u00a0320 blocks",
       "Key C bef5a2f9",
       "Key D ee7ab90c",
@@ -88,7 +89,8 @@ describe("the Policy page of a wallet the core read", () => {
       "≈ [date and time]",
       "[bar 93%]",
       "Emergency",
-      "[neutral clock] 1 of 3 coins unlocked · next in 155 days · 1 waiting for a block",
+      "[neutral clock] 1 of 3 coins unlocked",
+      "1 waiting for a block",
       "Key D and a wait of 26\u00a0280 blocks",
       "Key D ee7ab90c",
       "26\u00a0280 blocks after the coin arrives ≈ 183 days",
@@ -96,7 +98,8 @@ describe("the Policy page of a wallet the core read", () => {
       "≈ [date and time]",
       "[bar 15%]",
       "Recovery 3",
-      "[neutral clock] 1 of 3 coins unlocked · next in 337 days · 1 waiting for a block",
+      "[neutral clock] 1 of 3 coins unlocked",
+      "1 waiting for a block",
       "Key C and a wait of 52\u00a0560 blocks",
       "Key C bef5a2f9",
       "52\u00a0560 blocks after the coin arrives ≈ 1 year",
@@ -125,13 +128,51 @@ describe("the Policy page of a wallet the core read", () => {
       "Key A",
       "Key A 3442193e",
       "Recovery",
-      "[neutral clock] 1 of 2 coins unlocked · next in 296 days",
+      "[neutral clock] 1 of 2 coins unlocked",
       "Key B and a wait of 52\u00a0560 blocks",
       "Key B 5c1bd648",
       "52\u00a0560 blocks after the coin arrives ≈ 1 year",
       "Next coin 42\u00a0559 blocks ≈ 296 days",
       "≈ [date and time]",
       "[bar 19%]",
+      "Keys",
+      "Key A 3442193e xpub661M…GMcet8",
+      "Key B 5c1bd648 xpub68Gm…vgGDnw",
+      "Descriptor",
+      RELATIVE.descriptor,
+      "Normalized policy",
+      "or(pk(Key A),and(pk(Key B),older(52560)))",
+    ]);
+  });
+
+  /** The same wallet before its first sync: no tip, so the coin that
+      waits has no count yet. The "Next coin" line says when it will,
+      with no date and no bar, and nothing is lost with the pill. */
+  it("reads a relative lock before the first sync", async () => {
+    const unknown = { remaining_blocks: null, remaining_seconds: null, unlocks_at_unix: null };
+    const unsynced: PolicySnapshot = {
+      ...RELATIVE,
+      tip_height: null,
+      branches: RELATIVE.branches.map((branch) =>
+        branch.state.kind === "per_coin"
+          ? { ...branch, state: { ...branch.state, next: unknown } }
+          : branch,
+      ),
+    };
+    expect(await readPage(unsynced)).toEqual([
+      "Overview: Recovery locked",
+      "Policy",
+      "Key A signs. A recovery key can spend once a coin has waited about 1 year.",
+      "Primary",
+      "[confirmed check] Spendable now",
+      "Key A",
+      "Key A 3442193e",
+      "Recovery",
+      "[neutral clock] 1 of 2 coins unlocked",
+      "Key B and a wait of 52\u00a0560 blocks",
+      "Key B 5c1bd648",
+      "52\u00a0560 blocks after the coin arrives ≈ 1 year",
+      "Next coin known after the first sync",
       "Keys",
       "Key A 3442193e xpub661M…GMcet8",
       "Key B 5c1bd648 xpub68Gm…vgGDnw",

@@ -17,7 +17,6 @@ import {
   countdown,
   describePolicy,
   hasTimeBasedLocks,
-  remainingWords,
   timelockText,
 } from "../lib/policy";
 import { useSnapshot, useWalletPolicy } from "../state/queries";
@@ -159,17 +158,24 @@ function BranchCard({ branch, keys }: { branch: PolicyBranch; keys: PolicyKey[] 
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className={LABEL}>{branch.label}</h2>
-        {/* A per-coin state can run long; at the narrowest window the
-            card is 320px wide, and the pill wraps rather than overflow. */}
-        <Pill
-          tone={status.tone}
-          icon={
-            <Glyph size={12} strokeWidth={2} aria-hidden data-glyph={status.glyph} className="shrink-0" />
-          }
-          wrap
-        >
-          {status.text}
-        </Pill>
+        {/* At the narrowest window the card is 320px wide, and the pill
+            wraps rather than overflow. The coins a block from open are
+            counted as locked by the pill, and said on their own line
+            under it. */}
+        <div className="flex flex-col items-end gap-1">
+          <Pill
+            tone={status.tone}
+            icon={
+              <Glyph size={12} strokeWidth={2} aria-hidden data-glyph={status.glyph} className="shrink-0" />
+            }
+            wrap
+          >
+            {status.text}
+          </Pill>
+          {status.waiting && (
+            <p className="tabular font-ui text-xs text-muted">{status.waiting}</p>
+          )}
+        </div>
       </div>
 
       <div>
@@ -221,15 +227,16 @@ function BranchCard({ branch, keys }: { branch: PolicyBranch; keys: PolicyKey[] 
 
 /** What is left before the path opens: the blocks and the time they
     come to, the date that makes, and for a relative lock how far the
-    nearest coin has come. Neutral throughout; the pill holds the tone. */
+    nearest coin has come, or that its count comes with the first sync.
+    Neutral throughout; the pill holds the tone. */
 function CountdownBlock({ timer }: { timer: CountdownFigures }) {
-  const { remaining, progress, perCoin } = timer;
+  const { remaining, progress, nextCoin } = timer;
   return (
     <div className="flex flex-col gap-1">
-      {perCoin && (
+      {nextCoin !== null && (
         <p className="tabular text-[13px] font-medium text-text">
           <span className={clsx(LABEL, "mr-2")}>Next coin</span>
-          {remainingWords(remaining)}
+          {nextCoin}
         </p>
       )}
       {remaining.unlocks_at_unix !== null && (

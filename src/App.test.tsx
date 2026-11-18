@@ -1702,8 +1702,12 @@ describe("policy page", () => {
     expect(
       within(recovery).getByText(/^52.560 blocks after the coin arrives ≈ 1 year$/),
     ).toBeInTheDocument();
-    const pill = within(recovery).getByText("1 of 3 coins unlocked · next in 295 days");
+    // The pill keeps to the count; the wait is the "Next coin" line's.
+    const pill = within(recovery).getByText("1 of 3 coins unlocked");
+    expect(pill).not.toHaveTextContent(/next in|waiting/);
     expect(pill.querySelector("[data-glyph='clock']")).not.toBe(null);
+    // No coin is a block from open: no line says one is.
+    expect(within(recovery).queryByText(/waiting for a block/)).not.toBeInTheDocument();
     // Far off: neutral, not amber.
     expect(pill).toHaveAttribute("data-tone", "neutral");
     // The nearest coin has waited 10 080 of 52 560 blocks: a fifth of the
