@@ -142,6 +142,8 @@ export function ScanQrModal({
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((track) => track.stop());
       release();
+      // The camera is off: the screen it leaves is a page like any other.
+      endExcursion();
     };
 
     // One push at a time. The frames seen meanwhile wait their turn, in
@@ -243,9 +245,10 @@ export function ScanQrModal({
     };
 
     // The system may first ask whether Gerfaut can use the camera, in a
-    // window of its own, and the scanner is Gerfaut in use while it
-    // shows: an excursion from the question to the scanner closing,
-    // whether the answer ever comes or not.
+    // window of its own, and the camera on is Gerfaut in use: an
+    // excursion from the question until the camera goes off, refused,
+    // stopped or with the scanner closing, whether the answer ever comes
+    // or not.
     const devices = navigator.mediaDevices;
     const endExcursion = devices ? beginExcursion() : () => {};
     if (devices) {
@@ -267,6 +270,8 @@ export function ScanQrModal({
         })
         .catch((error: unknown) => {
           if (cancelled) return;
+          // No camera to scan with: the rest is a page like any other.
+          endExcursion();
           const name = error instanceof DOMException ? error.name : "";
           setState({ phase: name === "NotAllowedError" ? "denied" : "unavailable" });
         });

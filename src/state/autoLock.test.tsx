@@ -299,12 +299,27 @@ describe("a window Gerfaut opens itself", () => {
     expect(locked()).toBe(false);
 
     closeDialog();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     await act(async () => {
       await picked;
     });
     // Back from the dialog counts as a gesture.
     wait(59);
     expect(locked()).toBe(false);
+  });
+
+  it("closing while another app has the focus locks under Immediately", async () => {
+    mount("0");
+    const picked = ipc.pickBackupFile();
+    leaveWindow();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    closeDialog();
+    await act(async () => {
+      await picked;
+    });
+    expect(locked()).toBe(false);
+    wait(3);
+    expect(locked()).toBe(true);
   });
 
   it("does not count as time away", async () => {

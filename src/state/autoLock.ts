@@ -47,6 +47,10 @@ const EXCURSION_LIMIT_SECS = 600;
 
 const CHECK_EVERY_MS = 5_000;
 
+/** How long after a window Gerfaut opened closes its own window may
+    take to get the focus back. */
+const FOCUS_SETTLE_MS = 2_000;
+
 /** Gestures are noted at most this often: the mouse moving over the
     window fires many times a second. */
 const NOTE_EVERY_MS = 1_000;
@@ -129,7 +133,15 @@ export function useAutoLock(): void {
     // The mouse moving, the wheel turning or a finger landing reach a
     // window behind another one too: they count only over the focused
     // window. A key or a press arrives with the focus, or gives it.
-    const noteOver = () => {
+    // A pointer that did not move is no gesture: some webviews send a
+    // move after a scroll, or when a popup passes under a still cursor.
+    let pointer: { x: number; y: number } | null = null;
+    const noteOver = (event: Event) => {
+      if (event instanceof MouseEvent && event.type === "pointermove") {
+        const moved = pointer === null || pointer.x !== event.screenX || pointer.y !== event.screenY;
+        pointer = { x: event.screenX, y: event.screenY };
+        if (!moved) return;
+      }
       if (document.hasFocus()) note();
     };
 
@@ -141,9 +153,22 @@ export function useAutoLock(): void {
       else check();
     };
 
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const stopEnds = onExcursionEnd((startedAt) => {
       if (reached(startedAt, EXCURSION_LIMIT_SECS)) check();
-      else last = stamp();
+      else {
+        last = stamp();
+        // Under "Immediately", a window Gerfaut opened that closes while
+        // another app has the focus leaves no blur to come. The focus
+        // comes back from a dialog a beat around its answer: asked again
+        // once that beat is over.
+        if (delay === 0) {
+          clearTimeout(settle);
+          settle = setTimeout(() => {
+            if (!document.hasFocus()) useLock.getState().lockNow();
+          }, FOCUS_SETTLE_MS);
+        }
+      }
     });
 
     // Not passive: the one that locks is cancelled.
@@ -155,7 +180,6 @@ export function useAutoLock(): void {
     }
     window.addEventListener("blur", away);
     window.addEventListener("focus", check);
-    window.addEventListener("pageshow", check);
     document.addEventListener("visibilitychange", onVisibility);
     const timer = setInterval(check, CHECK_EVERY_MS);
 
@@ -164,9 +188,9 @@ export function useAutoLock(): void {
       for (const name of passing) window.removeEventListener(name, noteOver, { capture: true });
       window.removeEventListener("blur", away);
       window.removeEventListener("focus", check);
-      window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(timer);
+      clearTimeout(settle);
       stopEnds();
     };
   }, [active, delay]);
