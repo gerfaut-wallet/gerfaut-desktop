@@ -233,14 +233,28 @@ fn write_chosen_file(state: &AppState, path: &std::path::Path, bytes: &[u8]) -> 
         .map_err(|e| internal(format!("could not write {}: {e}", path.display())))
 }
 
-/// Closes the vault's directory to other accounts on Unix. The core
-/// creates it that way, but the webview, or an earlier build, may have
-/// made it first with the usual mode, and the directory is the app's
-/// own: its data directory, or in a development build the one
-/// `GERFAUT_DATA_DIR` names for a test instance.
+/// Closes the vault's directory to other accounts on Unix, creating it
+/// first when it does not exist. The core creates it that way, but the
+/// webview, or an earlier build, may have made it first with the usual
+/// mode, and the directory is the app's own: its data directory, or in
+/// a development build the one `GERFAUT_DATA_DIR` names for a test
+/// instance. Runs before anything is written there.
 #[cfg(unix)]
 fn restrict_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if !dir.try_exists()? {
+        // Only the last level is the app's own: its parents keep the
+        // usual mode.
+        if let Some(parent) = dir.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => return Ok(()),
+            // Made by someone else since the check: restrict it below.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
     let mode = std::fs::metadata(dir)?.permissions().mode();
     if mode & 0o077 != 0 {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700))?;
@@ -1187,8 +1201,8 @@ pub(crate) struct Startup(std::sync::Mutex<Option<CommandError>>);
 fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
     let data_dir =
         data_dir(app).map_err(|e| internal(format!("no data directory for the vault: {e}")))?;
-    let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
-    let manager = WalletManager::open(&data_dir, key)?;
+    // Closed to other accounts before anything is written there, the
+    // vault key and the vault included.
     #[cfg(unix)]
     if let Err(error) = restrict_data_dir(&data_dir) {
         eprintln!(
@@ -1196,6 +1210,8 @@ fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
             data_dir.display()
         );
     }
+    let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
+    let manager = WalletManager::open(&data_dir, key)?;
     // A vault that holds a lock opens shut: the first frame the
     // webview draws is the lock screen, and until a secret goes
     // through, the commands below answer nothing about it.
@@ -1587,6 +1603,32 @@ mod tests {
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
         super::restrict_data_dir(&data).unwrap();
         assert_eq!(mode(&data), 0o700);
+    }
+
+    /// A data directory that does not exist yet is made closed to
+    /// other accounts from its first moment, under any umask, and the
+    /// directories above it keep the usual mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_data_directory_is_created_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("share");
+        let data = parent.join("data");
+        super::restrict_data_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        assert_ne!(mode(&parent) & 0o055, 0, "the parent is not the app's own");
+        // Again on the existing directory: nothing to change, no error.
+        super::restrict_data_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        // A directory made by someone else is restricted, not replaced.
+        let theirs = root.path().join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o750)).unwrap();
+        super::restrict_data_dir(&theirs).unwrap();
+        assert_eq!(mode(&theirs), 0o700);
     }
 
     /// Pasted material and a server address are read off the main
