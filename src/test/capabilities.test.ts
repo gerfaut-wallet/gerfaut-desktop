@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { explorerTxUrl } from "../lib/explorer";
 import { RELEASES_URL } from "../state/update";
-import { ISSUES_URL } from "../views/settings/AboutSection";
+import { ISSUES_URL, PRIVACY_URL } from "../views/settings/AboutSection";
 
 const files = import.meta.glob(
   [
@@ -40,8 +40,8 @@ describe("permissions of the window", () => {
 
 /** What the window can make the system open is a short list the app's
     own command holds, not any address a page gone wrong could name:
-    the explorer, the releases page, the issues page, and the page a
-    price source's credit links to. The opener plugin's own command,
+    the explorer, the releases page, the issues page, the privacy
+    policy, and the page a price source's credit links to. The opener plugin's own command,
     which would open any address its scope lets through, is out of
     reach. The refusals are tested in src-tauri/src/links.rs. */
 describe("addresses the window may open", () => {
@@ -58,6 +58,7 @@ describe("addresses the window may open", () => {
     for (const url of [
       RELEASES_URL,
       ISSUES_URL,
+      PRIVACY_URL,
       ...(["mainnet", "signet", "testnet4"] as const).map((network) =>
         explorerTxUrl(network, txid).slice(0, -txid.length),
       ),
