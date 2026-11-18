@@ -185,6 +185,10 @@ export function BackendSection({
   // same resolution the core makes.
   const known = servers.data?.some((server) => server.id === publicServer) ?? false;
   const chosen = known ? publicServer : "";
+  // The server the person chose is gone from the catalogue: the core
+  // spreads the requests, and the form shows Automatic. Said until they
+  // pick another one, here or by a save that replaces it.
+  const retired = settings.retired_servers?.[network];
 
   /** What the form describes right now. The switch goes with every
       custom server, in the form the core stores: there while on, left
@@ -346,6 +350,12 @@ export function BackendSection({
             })),
           ]}
         />
+        {retired && !chosen && (
+          <Notice tone="info" className="mt-2 max-w-md">
+            The server you chose, {retired}, is no longer offered. Gerfaut spreads its requests
+            across the public servers until you choose another.
+          </Notice>
+        )}
         {!chosen && (
           <p className="mt-1.5 font-ui text-xs text-muted">
             Every public server is tried in turn until one answers.
