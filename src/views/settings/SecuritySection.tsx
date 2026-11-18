@@ -4,10 +4,12 @@ import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import type { AppLock, LockKind } from "../../lib/ipc";
 import { isCommandError } from "../../lib/ipc";
+import { LOCK_DELAYS, useLockDelay, useSetLockDelay } from "../../state/autoLock";
+import type { LockDelay } from "../../state/autoLock";
 import { useLock } from "../../state/lock";
 import { useClearAppLock, useSetAppLock } from "../../state/queries";
 import { useUi } from "../../state/store";
-import { FieldLabel, SectionCard, Segmented, SettingRow, Toggle } from "./primitives";
+import { FieldLabel, SaveFailure, SectionCard, Segmented, SettingRow, Toggle } from "./primitives";
 
 /** A secret field, hidden as it is typed. `problem` names the line
     that says what is wrong with it, read out with the field. */
@@ -44,6 +46,14 @@ function SecretField({
   );
 }
 
+/** The words for each delay, in the order they are offered. */
+const DELAY_LABEL: Record<LockDelay, string> = {
+  0: "Immediately",
+  60: "1 min",
+  300: "5 min",
+  900: "15 min",
+};
+
 /** The settings card that turns the lock on, changes its secret, and
     puts it back up on demand. */
 export function SecuritySection({ lock }: { lock: AppLock | null }) {
@@ -51,6 +61,9 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
   const lockNow = useLock((state) => state.lockNow);
   const setAppLock = useSetAppLock();
   const clearAppLock = useClearAppLock();
+  const delay = useLockDelay();
+  const setLockDelay = useSetLockDelay();
+  const [delayFailure, setDelayFailure] = useState<unknown>(null);
 
   const [dialog, setDialog] = useState<"on" | "off" | "change" | null>(null);
   const [kind, setKind] = useState<LockKind>("pin");
@@ -116,7 +129,7 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
       <div className="flex flex-col gap-4">
         <SettingRow
           title="App lock"
-          hint="Asked when Gerfaut opens, and not again until you close it — Ctrl+L locks it before then. The vault is encrypted either way; the lock is what stops someone at your unlocked computer."
+          hint="Asked when Gerfaut opens, and again once you have been away — Ctrl+L locks it before then. The vault is encrypted either way; the lock is what stops someone at your unlocked computer."
         >
           <Toggle
             checked={lock !== null}
@@ -134,23 +147,48 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
         </SettingRow>
 
         {lock && (
-          // Locking is the everyday gesture, changing the secret a rare
-          // one: one filled action, its counterpart beside it.
-          <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setKind(lock.kind);
-                setProblem(null);
-                setDialog("change");
-              }}
-            >
-              {lock.kind === "pin" ? "Change PIN" : "Change password"}
-            </Button>
-            <Button variant="primary" onClick={lockNow}>
-              Lock now
-            </Button>
-          </div>
+          <>
+            {/* Locking is the everyday gesture, changing the secret a
+                rare one: one filled action, its counterpart beside it. */}
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setKind(lock.kind);
+                  setProblem(null);
+                  setDialog("change");
+                }}
+              >
+                {lock.kind === "pin" ? "Change PIN" : "Change password"}
+              </Button>
+              <Button variant="primary" onClick={lockNow}>
+                Lock now
+              </Button>
+            </div>
+            <div>
+              <SettingRow
+                title="Lock when away"
+                hint="Counted from your last key or click in Gerfaut. Immediately also locks when you switch windows."
+              >
+                <Segmented
+                  label="Lock when away"
+                  value={String(delay)}
+                  onChange={(value) => {
+                    setDelayFailure(null);
+                    setLockDelay.mutate(Number(value) as LockDelay, {
+                      onSuccess: () => showToast("Setting saved"),
+                      onError: setDelayFailure,
+                    });
+                  }}
+                  options={LOCK_DELAYS.map((option) => ({
+                    value: String(option),
+                    label: DELAY_LABEL[option],
+                  }))}
+                />
+              </SettingRow>
+              <SaveFailure error={delayFailure} />
+            </div>
+          </>
         )}
       </div>
 
