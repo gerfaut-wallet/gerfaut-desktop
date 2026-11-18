@@ -1,10 +1,11 @@
-// The windows Gerfaut opens itself: a file dialog, a save dialog, and
-// the camera while the scanner shows it.
+// The windows Gerfaut opens itself: a file dialog, a save dialog, the
+// system's file picker, and the camera while the scanner shows it.
 //
 // While one is open the window loses the focus and nobody touches it,
 // and neither is someone leaving the desk: the auto-lock reads neither
 // as an absence. The commands that open one are wrapped in `ipc.ts`,
-// in one place, so no caller can forget to say it.
+// in one place, so no caller can forget to say it; a file input opens
+// its picker through `openFilePicker`.
 
 import { stamp } from "./elapsed";
 import type { Stamp } from "./elapsed";
@@ -51,4 +52,24 @@ export async function excursion<T>(run: () => Promise<T>): Promise<T> {
   } finally {
     end();
   }
+}
+
+/** Opens the system's file picker behind `input` as an excursion, from
+    the click to the first of: a file chosen, the picker cancelled, the
+    focus back on the window. The last covers an engine that tells of no
+    cancel; a picker that never opens is ended by the auto-lock's limit
+    on excursions. */
+export function openFilePicker(input: HTMLInputElement | null): void {
+  if (!input) return;
+  const end = beginExcursion();
+  const back = () => {
+    end();
+    input.removeEventListener("change", back);
+    input.removeEventListener("cancel", back);
+    window.removeEventListener("focus", back);
+  };
+  input.addEventListener("change", back);
+  input.addEventListener("cancel", back);
+  window.addEventListener("focus", back);
+  input.click();
 }
