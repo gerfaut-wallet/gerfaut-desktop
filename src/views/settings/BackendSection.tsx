@@ -352,8 +352,8 @@ export function BackendSection({
         />
         {retired && !chosen && (
           <Notice tone="info" className="mt-2 max-w-md">
-            The server you chose, {retired}, is no longer offered. Gerfaut spreads its requests
-            across the public servers until you choose another.
+            The server you chose, {retired}, is no longer offered. Gerfaut tries the public servers
+            in turn until you choose another.
           </Notice>
         )}
         {!chosen && (
