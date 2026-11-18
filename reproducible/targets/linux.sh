@@ -142,9 +142,10 @@ canonical_rpm() {
 # The recipe writes the AppImage again from the AppDir the bundler
 # leaves behind, with the plugin, the runtime and the environment the
 # bundler used: the bundler's last step, repeated. Before that it checks
-# the GStreamer plugins are in, takes four libraries out and fixes two
-# things that depend on the machine. The contents of the files it keeps
-# are left as they are.
+# the GStreamer plugins are in, gives GStreamer a registry of its own,
+# takes four libraries out and fixes two things that depend on the
+# machine. The contents of the files it keeps are left as they are, but
+# for the line it adds to the GStreamer hook.
 #
 # The GStreamer plugins. WebKit plays every <video> through GStreamer,
 # the camera of the QR scanner included, and linuxdeploy bundles the
@@ -162,6 +163,18 @@ canonical_rpm() {
 # them stops here rather than ship an AppImage whose camera kills the
 # window, and so does one that let in a plugin left out or the OpenSSL
 # or Berkeley DB they would have brought.
+#
+# The GStreamer registry, where GStreamer keeps what it learnt of each
+# plugin so as not to load them all at every start. Unless told
+# otherwise it is the system's, ~/.cache/gstreamer-1.0/
+# registry.x86_64.bin. An AppImage that shared it wrote its own plugins
+# into it, under a mount point that changes at every start; the system's
+# GStreamer then found its plugins gone, scanned them all again and
+# wrote them back, and the AppImage did the same at its next start. The
+# recipe appends to the bundler's hook a line that points
+# GST_REGISTRY_1_0 at a file of Gerfaut's own, in the folder Tauri gives
+# the app under the user's cache, and checks the line is there.
+# GStreamer makes the folder when it first writes the file.
 #
 # The Wayland libraries, libwayland-client, -cursor, -egl and -server.
 # linuxdeploy copies those of the image (Ubuntu 22.04, Wayland 1.20)
@@ -191,7 +204,7 @@ canonical_rpm() {
 # newer image did not. Every file and directory is dated
 # SOURCE_DATE_EPOCH first.
 rewrite_appimage() {
-    local appimage="$1" appdir lib plugin left name link best icon size preference
+    local appimage="$1" appdir lib plugin left name link best icon size preference hook registry
     appdir="$(find "$(dirname "$appimage")" -mindepth 1 -maxdepth 1 -type d -name '*.AppDir')"
     [ -n "$appdir" ] && [ "$(printf '%s\n' "$appdir" | wc -l)" -eq 1 ] || die "not one AppDir next to $appimage"
     # What the scanner's <video> and a webcam need, among the plugins:
@@ -209,10 +222,15 @@ rewrite_appimage() {
         [ ! -e "$appdir/usr/lib/$lib" ] || die "$lib is in the AppDir"
     done
     [ -x "$appdir/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" ] || die "no gst-plugin-scanner in the AppDir"
+    hook="$appdir/apprun-hooks/linuxdeploy-plugin-gstreamer.sh"
     # shellcheck disable=SC2016  # the hook's own line, which AppRun expands
-    grep -qx 'export GST_PLUGIN_SYSTEM_PATH_1_0="${APPDIR}/usr/lib/gstreamer-1.0"' \
-        "$appdir/apprun-hooks/linuxdeploy-plugin-gstreamer.sh" 2> /dev/null \
+    grep -qx 'export GST_PLUGIN_SYSTEM_PATH_1_0="${APPDIR}/usr/lib/gstreamer-1.0"' "$hook" 2> /dev/null \
         || die "the AppRun hook does not point GStreamer at the AppDir's plugins"
+    registry="$(gstreamer_registry_line)"
+    ! grep -q 'GST_REGISTRY_1_0' "$hook" || die "the bundler's GStreamer hook already sets a registry"
+    printf '\n# A registry of the AppImage'"'"'s own, never the system'"'"'s.\n%s\n' "$registry" >> "$hook"
+    grep -qxF "$registry" "$hook" || die "the AppRun hook does not give GStreamer a registry of its own"
+    log "AppImage: GStreamer's registry is ${registry#*=}"
     grep -qF 'apprun-hooks/"linuxdeploy-plugin-gstreamer.sh"' "$appdir/AppRun" \
         || die "AppRun does not source the GStreamer hook"
     log "AppImage: $(find "$appdir/usr/lib/gstreamer-1.0" -maxdepth 1 -name 'libgst*.so' | wc -l) GStreamer plugins and their scanner"
@@ -249,6 +267,18 @@ rewrite_appimage() {
             --appdir "$appdir" > "$WORK/appimage-plugin.log" 2>&1
     ) || { cat "$WORK/appimage-plugin.log" >&2; die "linuxdeploy-plugin-appimage failed"; }
     [ -f "$appimage" ] || die "linuxdeploy-plugin-appimage wrote no $appimage"
+}
+
+# The line the recipe adds to the GStreamer hook. The folder is the one
+# Tauri's app_cache_dir() gives, named after the identifier of
+# tauri.conf.json; the hook expands the variables, as GLib does for the
+# system's registry: XDG_CACHE_HOME, or ~/.cache without it.
+gstreamer_registry_line() {
+    local id
+    id="$(sed -n 's/^  "identifier": *"\(.*\)",$/\1/p' "$APP/src-tauri/tauri.conf.json")"
+    [[ "$id" =~ ^[A-Za-z0-9.-]+$ ]] || die "no single identifier in tauri.conf.json"
+    # shellcheck disable=SC2016  # expanded by the hook, at every start
+    printf 'export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-${HOME}/.cache}/%s/gstreamer-1.0/registry.x86_64.bin"\n' "$id"
 }
 
 # Nothing to rewrite. What is checked is that the file starts with the
