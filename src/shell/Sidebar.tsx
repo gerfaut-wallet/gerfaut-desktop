@@ -85,6 +85,9 @@ export function Sidebar({
   const { view, setView, sidebarCollapsed, toggleSidebar, masked, toggleMasked } = useUi();
   const collapsed = sidebarCollapsed;
   const hasWallets = wallets.length > 0;
+  // The page the canvas shows: without a wallet, every wallet page
+  // shows the empty overview, the way back to adding the first one.
+  const shown = hasWallets || view === "settings" ? view : "home";
   const syncOf = useWalletSyncOf();
   const now = useNow();
   const syncLabel = syncing ? "Syncing…" : "Sync all";
@@ -162,9 +165,9 @@ export function Sidebar({
               label={page.label}
               icon={page.icon}
               collapsed={collapsed}
-              // No page is open while there is no wallet to open one on.
-              active={view === page.view && hasWallets}
-              disabled={!hasWallets}
+              active={shown === page.view}
+              // Without a wallet, only the overview has something to show.
+              disabled={!hasWallets && page.view !== "home"}
               onClick={() => setView(page.view)}
             />
           </li>
