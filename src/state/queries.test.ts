@@ -1,9 +1,9 @@
 import { createElement } from "react";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { MutationCache, QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FALSE_PROOF } from "../lib/ipc";
 import type { PriceQuote, SyncAllReport } from "../lib/ipc";
 import { coreCase } from "../test/core";
@@ -81,8 +81,73 @@ describe("a sync refused for a false proof", () => {
       createElement(QueryClientProvider, { client }, children);
     const { result } = renderHook(() => useSyncAll(), { wrapper });
 
-    result.current.mutate(undefined);
+    result.current("signet");
     await waitFor(() => expect(useUi.getState().syncErrors.w1).toBe(FALSE_PROOF));
     expect(useUi.getState().syncErrors.w2).toBe(report.failures[1].message);
+  });
+});
+
+describe("a sync of every wallet", () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    clearMocks();
+  });
+
+  function mount(client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })) {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    return renderHook(() => ({ all: useSyncAll(), one: useSyncWallet() }), { wrapper });
+  }
+
+  beforeEach(() => {
+    useUi.setState({ syncErrors: {}, syncTurns: {}, syncingAll: null, syncAllEnded: {}, toast: null });
+  });
+
+  /** Whatever looks right after, the refresh at startup among them,
+      sees it started, however the mutation gets going: here a cache
+      that runs its own hook first, which defers the mutation's. */
+  it("is said running the moment it is started", () => {
+    mockIPC(() => new Promise(() => {}));
+    const client = new QueryClient({ mutationCache: new MutationCache({ onMutate: () => undefined }) });
+    const { result } = mount(client);
+    result.current.all("signet");
+    expect(useUi.getState().syncingAll).not.toBeNull();
+  });
+
+  /** The core reaches a node on this machine, or Tor, whatever the
+      webview thinks of the network, and says why when it cannot. */
+  it("is asked of the core while the webview reads offline, and its failure said", async () => {
+    onlineManager.setOnline(false);
+    let asked = 0;
+    mockIPC((cmd) => {
+      if (cmd === "sync_all" || cmd === "sync_wallet") {
+        asked += 1;
+        return Promise.reject({ kind: "sync", message: "no route to host" });
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const { result } = mount();
+    act(() => result.current.all("signet"));
+    await waitFor(() => expect(useUi.getState().syncingAll).toBeNull());
+    act(() => result.current.one.mutate("w1"));
+    await waitFor(() => expect(useUi.getState().syncErrors.w1).toBe("no route to host"));
+    expect(useUi.getState().syncTurns.w1?.running).toBe(false);
+    expect(asked).toBe(2);
+  });
+
+  /** Asked for, it says how it went; the refresh nobody asked for says
+      nothing, and leaves the toast on screen where it is. */
+  it("says how it went when asked for, and nothing when quiet", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "sync_all") return Promise.resolve({ reports: [{ wallet_id: "w1" }, { wallet_id: "w2" }], failures: [] });
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const { result } = mount();
+    act(() => useUi.getState().showToast("Copied"));
+    act(() => result.current.all("signet", { quiet: true }));
+    await waitFor(() => expect(useUi.getState().syncingAll).toBeNull());
+    expect(useUi.getState().toast).toBe("Copied");
+    act(() => result.current.all("signet"));
+    await waitFor(() => expect(useUi.getState().toast).toBe("2 wallets synced"));
   });
 });

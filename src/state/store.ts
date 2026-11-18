@@ -76,6 +76,7 @@ interface UiState {
   syncErrors: SyncSlice["syncErrors"];
   syncTurns: SyncSlice["syncTurns"];
   syncingAll: SyncSlice["syncingAll"];
+  syncAllEnded: SyncSlice["syncAllEnded"];
 
   setView: (view: CanvasView) => void;
   setSettingsSection: (section: SettingsSection) => void;
@@ -210,6 +211,7 @@ export const useUi = create<UiState>((set, get) => ({
   syncErrors: {},
   syncTurns: {},
   syncingAll: null,
+  syncAllEnded: {},
 
   setView: (view) => set({ view, selectedTxid: null }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),

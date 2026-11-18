@@ -4,6 +4,7 @@ import { Select } from "../../components/Select";
 import type { CurrencyReach } from "../../lib/ipc";
 import { formatCurrency, relativeTime } from "../../lib/format";
 import { liveAnswer, torDown, useFiatRate, usePriceTable } from "../../state/queries";
+import { useNow } from "../../state/clock";
 import { useUi } from "../../state/store";
 import type { ThemePref } from "../../state/store";
 import { SectionCard, Segmented, SettingRow, Toggle } from "./primitives";
@@ -149,6 +150,7 @@ function AppearanceCard() {
 function RatePreview() {
   const rate = useFiatRate();
   const { fiatCurrency } = useUi();
+  const now = useNow();
   // The line says what the amounts do: the same answer, by the same
   // rule, or the reason they show none.
   const quote = liveAnswer(rate, fiatCurrency);
@@ -170,7 +172,7 @@ function RatePreview() {
   // fetches whichever network is open.
   return (
     <p className="tabular text-xs text-muted">
-      1 BTC = {formatCurrency(quote.rate, fiatCurrency)} · updated {relativeTime(quote.at)}
+      1 BTC = {formatCurrency(quote.rate, fiatCurrency)} · updated {relativeTime(quote.at, now)}
     </p>
   );
 }

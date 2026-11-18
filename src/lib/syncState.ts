@@ -2,7 +2,7 @@
 // transition: see `state/walletSync.ts` for who says what.
 
 import { failureMessage } from "./ipc";
-import type { WalletSyncState as CoreSyncState } from "./ipc";
+import type { WalletSyncState as CoreSyncState, Network, SyncStamp } from "./ipc";
 
 /** Where a wallet's sync stands for the screens. While a sync runs, the
     failure of the one before stays said where a screen says it. */
@@ -29,6 +29,9 @@ export interface SyncSlice {
   /** The ticket of the sync of every wallet this window runs, if one
       runs. */
   syncingAll: number | null;
+  /** Per network, when the last sync of every wallet of it ended, in
+      milliseconds, whoever started it and however it ended. */
+  syncAllEnded: Partial<Record<Network, number>>;
 }
 
 /** An outcome per wallet: null for a good sync, else what failed. */
@@ -50,8 +53,15 @@ export type SyncStep =
   | { type: "listed"; ticket: number; states: Record<string, CoreSyncState> }
   /** This window starts a sync of every wallet. */
   | { type: "allStarted"; ticket: number }
-  /** That sync answered, wallet by wallet. */
-  | { type: "allFinished"; ticket: number; outcomes: SyncOutcomes };
+  /** That sync of the wallets of `network` answered, wallet by wallet,
+      or failed as a whole with no outcome, at `at` milliseconds. */
+  | {
+      type: "allFinished";
+      ticket: number;
+      network: Network;
+      at: number;
+      outcomes: SyncOutcomes;
+    };
 
 let lastTicket = 0;
 
@@ -138,6 +148,7 @@ export function syncStep(slice: SyncSlice, step: SyncStep): SyncSlice {
         ...slice,
         syncErrors,
         syncingAll: slice.syncingAll === step.ticket ? null : slice.syncingAll,
+        syncAllEnded: { ...slice.syncAllEnded, [step.network]: step.at },
       };
     }
   }
@@ -167,4 +178,93 @@ export function failureOf(status: WalletSyncStatus): string | null {
     case "failed":
       return status.message;
   }
+}
+
+/** How long ago `atMs` was. A system clock set back puts it in the
+    future: the distance counts, so an hour back reads as an hour gone
+    rather than stopping every rule that waits on an age. */
+function ageMs(atMs: number, nowMs: number): number {
+  return Math.abs(nowMs - atMs);
+}
+
+/** How old a sync may get before the lines that date it say so: three
+    refreshes missed (`SYNC_REFRESH_EVERY_MS`), so an app on screen and
+    online never gets there. */
+export const SYNC_STALE_AFTER_SECONDS = 30 * 60;
+
+/** Whether the sync of `stamp` is old enough to be said in amber. */
+export function syncIsStale(stamp: Pick<SyncStamp, "at">, nowMs: number): boolean {
+  return ageMs(stamp.at * 1000, nowMs) >= SYNC_STALE_AFTER_SECONDS * 1000;
+}
+
+/** Where the sync behind a line stands: one value, so a line never has
+    to choose between two that both hold. A screen that keeps a failure
+    said during the next try passes "failed" while it runs. */
+export type SyncPhase = "idle" | "syncing" | "failed";
+
+/** The phase of one wallet's sync: a sync that runs goes first. */
+export function phaseOf(status: WalletSyncStatus): SyncPhase {
+  return status.state;
+}
+
+/** What a line that dates the data says, in its order: a sync that
+    runs, then one that failed, then the age of the last good one. */
+export type Freshness =
+  | { state: "syncing"; stamp: SyncStamp | null }
+  | { state: "failed"; stamp: SyncStamp | null }
+  | { state: "stale"; stamp: SyncStamp }
+  | { state: "fresh"; stamp: SyncStamp }
+  | { state: "never" };
+
+/** `settled` is false while the figures dated are being read again:
+    a sync that just ended has not reached them yet, and their old date
+    is not one to call old. */
+export function freshnessOf(
+  { stamp, phase, settled }: { stamp: SyncStamp | null; phase: SyncPhase; settled: boolean },
+  nowMs: number,
+): Freshness {
+  switch (phase) {
+    case "syncing":
+      return { state: "syncing", stamp };
+    case "failed":
+      return { state: "failed", stamp };
+    case "idle":
+      if (!stamp) return { state: "never" };
+      return settled && syncIsStale(stamp, nowMs)
+        ? { state: "stale", stamp }
+        : { state: "fresh", stamp };
+  }
+}
+
+/** The oldest of the syncs that happened: one line dating several
+    wallets dates the least fresh figure. A wallet never synced has no
+    date to give. */
+export function leastFresh(stamps: readonly (SyncStamp | null)[]): SyncStamp | null {
+  let oldest: SyncStamp | null = null;
+  for (const stamp of stamps) {
+    if (stamp && (!oldest || stamp.at < oldest.at)) oldest = stamp;
+  }
+  return oldest;
+}
+
+/** How often the wallets are synced again while the app is on screen. */
+export const SYNC_REFRESH_EVERY_MS = 10 * 60 * 1000;
+
+/** Whether the wallets on screen are due a sync of them all: the least
+    fresh is a refresh old, or never synced; no sync of a wallet or of
+    them all runs; and the last sync of them all on this network ended
+    a refresh ago or more, whatever came of it. Measured from its end, a
+    sync that takes longer than a refresh is not followed by another at
+    once; and a failure waits its turn rather than being asked again on
+    every look. */
+export function syncRefreshDue(
+  stamps: readonly (SyncStamp | null)[],
+  { syncing, endedAt }: { syncing: boolean; endedAt: number | null },
+  nowMs: number,
+): boolean {
+  if (stamps.length === 0 || syncing) return false;
+  if (endedAt !== null && ageMs(endedAt, nowMs) < SYNC_REFRESH_EVERY_MS) return false;
+  if (stamps.some((stamp) => stamp === null)) return true;
+  const oldest = leastFresh(stamps);
+  return oldest !== null && ageMs(oldest.at * 1000, nowMs) >= SYNC_REFRESH_EVERY_MS;
 }

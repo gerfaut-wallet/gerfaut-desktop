@@ -1,6 +1,5 @@
 import { clsx } from "clsx";
 import {
-  AlertTriangle,
   Archive,
   ArrowLeftRight,
   ChevronRight,
@@ -16,6 +15,7 @@ import { Balance, ListAmount } from "../components/Amount";
 import { useCreditFor } from "../components/PriceCredit";
 import { BalanceChart } from "../components/BalanceChart";
 import { CoverageBadge } from "../components/CoverageBadge";
+import { SyncGlyph } from "../components/SyncIndicator";
 import { DirectionChip } from "../components/DirectionChip";
 import { LoadFailure } from "../components/LoadFailure";
 import { PAGE_TITLE_TEXT, PageHeader, PageTitle } from "../components/PageHeader";
@@ -46,8 +46,10 @@ import {
 } from "../state/queries";
 import { coverageOf, useLiveStatus, waitingWords } from "../state/live";
 import { useUi } from "../state/store";
+import { useNow } from "../state/clock";
 import { useWalletSync } from "../state/walletSync";
-import { failureOf, isFirstSync } from "../lib/syncState";
+import { failureOf, freshnessOf, isFirstSync } from "../lib/syncState";
+import type { Freshness } from "../lib/syncState";
 
 const RANGE_LABEL: Record<PriceRange, string> = {
   day: "1D",
@@ -106,7 +108,12 @@ export function HomeView({ walletId }: { walletId: string }) {
           />
           <PriceCard />
           <ShortcutsCard />
-          <StatusCard snapshot={snapshot.data} error={failure} firstSync={firstSync} />
+          <StatusCard
+            snapshot={snapshot.data}
+            error={failure}
+            syncing={sync.state === "syncing"}
+            reading={snapshot.isFetching}
+          />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <HistoryCard snapshot={snapshot.data} firstSync={firstSync} />
@@ -542,39 +549,82 @@ function ShortcutsCard() {
   );
 }
 
+/** The value of the "Last sync" row. A first sync that runs has no
+    date yet, and "never" would be read as an answer. */
+function lastSyncValue(fresh: Freshness, now: number): ReactNode {
+  switch (fresh.state) {
+    case "failed":
+      return (
+        <span className="inline-flex items-center gap-1 text-pending">
+          <SyncGlyph state="failed" />
+          Sync failed
+        </span>
+      );
+    case "stale":
+      return (
+        <span className="inline-flex items-center gap-1 text-pending">
+          <SyncGlyph state="stale" />
+          <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>
+        </span>
+      );
+    case "syncing":
+      return fresh.stamp ? (
+        <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>
+      ) : (
+        "Syncing…"
+      );
+    case "fresh":
+      return <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>;
+    case "never":
+      return "never";
+  }
+}
+
 /** Where the watch stands: when it last reached a backend, which one,
     and how far the chain had got. The action leads to the node
     settings, where the backend is chosen. */
 function StatusCard({
   snapshot,
   error,
-  firstSync,
+  syncing,
+  reading,
 }: {
   snapshot: WalletSnapshot;
+  /** The last failure, still said while a sync runs again. */
   error: string | null;
-  firstSync: boolean;
+  syncing: boolean;
+  /** The snapshot is being read again. */
+  reading: boolean;
 }) {
   const { openSettings } = useUi();
+  const now = useNow();
+  const syncingAll = useUi((state) => state.syncingAll !== null);
   const { meta, tip_height } = snapshot;
   // Said only while the live watch is short of room: with room for
   // every address, every wallet is live and the row would say nothing.
   const live = useLiveStatus();
   const coverage = coverageOf(live.data?.status, meta.id);
-  const rows: { label: string; value: ReactNode; detail?: string }[] = [
+  // A failure is said while the next sync runs too, as under the
+  // balance: here it goes before the sync, not after it.
+  const fresh = freshnessOf(
+    {
+      stamp: meta.last_sync,
+      phase: error !== null ? "failed" : syncing ? "syncing" : "idle",
+      // See `SyncIndicator`: not old while the figures are read again.
+      settled: !reading && !syncingAll,
+    },
+    now,
+  );
+  const rows: { label: string; value: ReactNode; note?: string; detail?: string }[] = [
     {
       label: "Last sync",
-      value: error ? (
-        <span className="inline-flex items-center gap-1 text-pending">
-          <AlertTriangle size={13} strokeWidth={1.5} aria-hidden />
-          Sync failed
-        </span>
-      ) : meta.last_sync ? (
-        <span className="tabular">{relativeTime(meta.last_sync.at)}</span>
-      ) : firstSync ? (
-        "Syncing…"
-      ) : (
-        "never"
-      ),
+      value: lastSyncValue(fresh, now),
+      // A failure leaves the figures of the last good sync on screen:
+      // the row still dates them.
+      note:
+        fresh.state === "failed" && fresh.stamp
+          ? `Last synced ${relativeTime(fresh.stamp.at, now)}`
+          : undefined,
       // Why, under the row rather than behind a hover: the core states
       // it in a sentence, and a sentence is read where it lands.
       detail: error ?? undefined,
@@ -625,13 +675,16 @@ function StatusCard({
             key={row.label}
             className={clsx(
               "flex items-baseline justify-between",
-              row.detail ? "flex-wrap gap-x-3 gap-y-1" : "gap-3",
+              row.detail || row.note ? "flex-wrap gap-x-3 gap-y-1" : "gap-3",
             )}
           >
             <dt className="font-ui text-xs text-muted">{row.label}</dt>
             <dd className="min-w-0 truncate text-right font-ui text-[13px] text-text">
               {row.value}
             </dd>
+            {row.note && (
+              <dd className="basis-full font-ui text-xs text-muted">{row.note}</dd>
+            )}
             {row.detail && (
               <dd className="line-clamp-2 basis-full font-ui text-xs text-muted" title={row.detail}>
                 {row.detail}

@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useCallback } from "react";
 import type {
   BackendConfig,
   ExportOptions,
@@ -162,38 +163,52 @@ export function useInvalidateWallet() {
   };
 }
 
+/** Syncs are commands to the core, which reaches the backend or says
+    why not, a node on this machine or Tor included. Held back while the
+    webview reads offline, by TanStack's default, a sync would stay
+    "Syncing…" for as long, over the failure and the age it hides. */
+const SYNC_NETWORK_MODE = "always";
+
 /** What a sync of one wallet this window starts says of where the
     wallet stands: syncing from the start, then the answer, unless the
-    core said more of the wallet in between (`syncStep`). */
-const walletSyncSteps = {
-  onMutate: (id: string) => {
-    const ticket = syncTicket();
-    useUi.getState().stepSync({ type: "started", walletId: id, ticket });
-    return { ticket };
-  },
-  onSuccess: (_report: SyncReport, id: string, context: { ticket: number } | undefined) => {
-    if (context) {
-      useUi.getState().stepSync({ type: "finished", walletId: id, ticket: context.ticket, failure: null });
-    }
-  },
-  onError: (error: unknown, id: string, context: { ticket: number } | undefined) => {
-    if (context) {
-      useUi.getState().stepSync({
-        type: "finished",
-        walletId: id,
-        ticket: context.ticket,
-        failure: errorMessage(error),
-      });
-    }
-  },
-};
+    core said more of the wallet in between (`syncStep`). The figures
+    are asked again before the sync is said over, so a line never dates
+    the old ones once nothing runs. */
+function walletSyncSteps(invalidate: (id?: string) => void) {
+  return {
+    onMutate: (id: string) => {
+      const ticket = syncTicket();
+      useUi.getState().stepSync({ type: "started", walletId: id, ticket });
+      return { ticket };
+    },
+    onSuccess: (_report: SyncReport, id: string, context: { ticket: number } | undefined) => {
+      invalidate(id);
+      if (context) {
+        useUi
+          .getState()
+          .stepSync({ type: "finished", walletId: id, ticket: context.ticket, failure: null });
+      }
+    },
+    onError: (error: unknown, id: string, context: { ticket: number } | undefined) => {
+      invalidate(id);
+      if (context) {
+        useUi.getState().stepSync({
+          type: "finished",
+          walletId: id,
+          ticket: context.ticket,
+          failure: errorMessage(error),
+        });
+      }
+    },
+  };
+}
 
 export function useSyncWallet() {
   const invalidate = useInvalidateWallet();
   return useMutation({
     mutationFn: (id: string) => ipc.syncWallet(id),
-    ...walletSyncSteps,
-    onSettled: (_data, _error, id) => invalidate(id),
+    networkMode: SYNC_NETWORK_MODE,
+    ...walletSyncSteps(invalidate),
   });
 }
 
@@ -203,11 +218,13 @@ export function useSyncWallet() {
     are only found by starting over. */
 export function useRescanWallet() {
   const invalidate = useInvalidateWallet();
+  const steps = walletSyncSteps(invalidate);
   return useMutation({
     mutationFn: (id: string) => ipc.rescanWallet(id),
-    onMutate: walletSyncSteps.onMutate,
+    networkMode: SYNC_NETWORK_MODE,
+    onMutate: steps.onMutate,
     onSuccess: (report, id, context) => {
-      walletSyncSteps.onSuccess(report, id, context);
+      steps.onSuccess(report, id, context);
       const found =
         report.new_tx_count === 0
           ? "no new transactions"
@@ -216,8 +233,7 @@ export function useRescanWallet() {
             : `${report.new_tx_count} new transactions`;
       useUi.getState().showToast(`Rescanned · ${found}`);
     },
-    onError: walletSyncSteps.onError,
-    onSettled: (_data, _error, id) => invalidate(id),
+    onError: steps.onError,
   });
 }
 
@@ -247,25 +263,46 @@ export function useLoadMoreHistory() {
   });
 }
 
-export function useSyncAll() {
+/** One sync of every wallet of a network, as the mutation runs it: its
+    ticket is taken by whoever starts it, before it is asked for. */
+interface SyncAllRun {
+  network: Network;
+  ticket: number;
+  /** Started by no one: the refresh of a window left open. It says
+      nothing when it ends; the lines say where the wallets stand. */
+  quiet: boolean;
+}
+
+/** Starts a sync of every wallet of `network`: the one start of the
+    startup sync, the sidebar's button, a restored backup and the
+    refresh. It is said running before the mutation is asked for, so
+    whatever looks next sees it, however the mutation gets going. */
+export function useSyncAll(): (network: Network, how?: { quiet?: boolean }) => void {
   const invalidate = useInvalidateWallet();
-  return useMutation({
-    mutationFn: (network?: Network) => ipc.syncAll(network),
-    onMutate: () => {
-      const ticket = syncTicket();
-      useUi.getState().stepSync({ type: "allStarted", ticket });
-      return { ticket };
-    },
-    onSuccess: (report, _network, context) => {
-      const ui = useUi.getState();
-      if (context) {
-        const outcomes: SyncOutcomes = {};
-        for (const sync of report.reports) outcomes[sync.wallet_id] = null;
-        for (const failure of report.failures) {
-          outcomes[failure.wallet_id] = failureMessage(failure);
-        }
-        ui.stepSync({ type: "allFinished", ticket: context.ticket, outcomes });
+  const finish = (run: SyncAllRun, outcomes: SyncOutcomes) => {
+    // The figures are asked again before the sync is said over: see
+    // `walletSyncSteps`.
+    invalidate();
+    useUi.getState().stepSync({
+      type: "allFinished",
+      ticket: run.ticket,
+      network: run.network,
+      at: Date.now(),
+      outcomes,
+    });
+  };
+  const { mutate } = useMutation({
+    mutationFn: (run: SyncAllRun) => ipc.syncAll(run.network),
+    networkMode: SYNC_NETWORK_MODE,
+    onSuccess: (report, run) => {
+      const outcomes: SyncOutcomes = {};
+      for (const sync of report.reports) outcomes[sync.wallet_id] = null;
+      for (const failure of report.failures) {
+        outcomes[failure.wallet_id] = failureMessage(failure);
       }
+      finish(run, outcomes);
+      if (run.quiet) return;
+      const ui = useUi.getState();
       if (report.failures.length === 0) {
         ui.showToast(
           report.reports.length === 1
@@ -280,13 +317,16 @@ export function useSyncAll() {
     },
     // A sync of every wallet that did not answer at all leaves each
     // wallet as the core said it stands.
-    onError: (_error, _network, context) => {
-      if (context) {
-        useUi.getState().stepSync({ type: "allFinished", ticket: context.ticket, outcomes: {} });
-      }
-    },
-    onSettled: () => invalidate(),
+    onError: (_error, run) => finish(run, {}),
   });
+  return useCallback(
+    (network: Network, how: { quiet?: boolean } = {}) => {
+      const ticket = syncTicket();
+      useUi.getState().stepSync({ type: "allStarted", ticket });
+      mutate({ network, ticket, quiet: how.quiet ?? false });
+    },
+    [mutate],
+  );
 }
 
 export function useAddressList(id: string | null) {

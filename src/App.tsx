@@ -7,6 +7,7 @@ import { Toast } from "./components/Toast";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { Sidebar } from "./shell/Sidebar";
 import { useLiveEvents } from "./state/live";
+import { useSyncRefresh } from "./state/syncRefresh";
 import { useSyncEvents, useSyncingAny } from "./state/walletSync";
 import { isLockedError, lockedSettings, useLock, useLockShortcut } from "./state/lock";
 import { useUpdateCheck } from "./state/update";
@@ -159,14 +160,24 @@ export default function App() {
     if (locked) return;
     if (wallets.data && wallets.data.length > 0 && !autosynced.current && network) {
       autosynced.current = true;
-      syncAll.mutate(network);
+      syncAll(network);
     }
   }, [wallets.data, network, syncAll, locked]);
 
-  // After that, nothing here keeps time. With the alerts on, the Rust
-  // side holds a connection to the backend, syncs the wallet that moved
-  // and posts the notification, window minimised or locked included;
-  // this side reads again what it is told has changed.
+  // After that, every ten minutes while the window is in view and
+  // unlocked: see `state/syncRefresh`. Called after the startup sync,
+  // which it sees started: a start is said running before it is asked
+  // for. With the alerts on, the Rust side also holds
+  // a connection to the backend, syncs the wallet that moved and posts
+  // the notification, window minimised or locked included; this side
+  // reads again what it is told has changed.
+  useSyncRefresh({
+    enabled: lockSeen && !locked,
+    network,
+    wallets: wallets.data,
+    reading: wallets.isFetching,
+    syncAll,
+  });
   useLiveEvents(lockSeen && !locked);
   useSyncEvents(lockSeen && !locked);
 
@@ -254,7 +265,8 @@ export default function App() {
           activeWalletId={activeWallet?.id ?? null}
           network={settings.data.active_network}
           syncing={syncing}
-          onSyncAll={() => syncAll.mutate(settings.data.active_network)}
+          walletsReading={wallets.isFetching}
+          onSyncAll={() => syncAll(settings.data.active_network)}
           onLock={settings.data.app_lock ? useLock.getState().lockNow : undefined}
         />
 

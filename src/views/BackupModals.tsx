@@ -526,7 +526,7 @@ export function BackupRestoreModal({
       const settings = report.settings_applied ? " · settings applied" : "";
       showToast(`${count}${where}${settings}${leftOutWords(leftOut(preview, report))}`);
       // The restored wallets get their first sync wherever they are.
-      syncAll.mutate(elsewhere ? report.added[0].network : network);
+      syncAll(elsewhere ? report.added[0].network : network);
       close();
     } catch (error) {
       setProblem(restoreMessage(error));
