@@ -716,6 +716,9 @@ interface Away {
   away: string;
 }
 
+const NO_CONNECTION_CHECK_YET =
+  "the core can check a backend before it is saved; this app has no command or screen for that yet";
+
 const LIVE_STAYS_IN_RUST =
   "the live watch runs on the Rust side of this app (src-tauri/src/live.rs), which posts the notifications; the window hears its status only";
 
@@ -727,7 +730,9 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   AddressList: addressList,
   AddressRow: addressRow,
   AppLock: appLock,
+  BackendCheck: { away: NO_CONNECTION_CHECK_YET },
   BackendConfig: backendConfig,
+  BackendProblem: { away: NO_CONNECTION_CHECK_YET },
   BackupBackendPreview: backupBackendPreview,
   BackupBundle: backupBundle,
   BackupOptions: backupOptions,
