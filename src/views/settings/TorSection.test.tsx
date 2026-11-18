@@ -125,3 +125,15 @@ describe("the proxy of another account", () => {
     expect(screen.queryByText(/Another account|can't tell which account/)).not.toBeInTheDocument();
   });
 });
+
+/** The line under Automatic says the Tor found must also be the person's own. */
+describe("the line under Automatic", () => {
+  it("says the Tor on this machine must also be yours", async () => {
+    mount();
+    expect(
+      await screen.findByText(
+        "The Tor on this machine if it answers and is yours, the built-in one otherwise.",
+      ),
+    ).toBeInTheDocument();
+  });
+});

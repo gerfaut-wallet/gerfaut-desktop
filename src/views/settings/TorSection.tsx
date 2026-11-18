@@ -17,7 +17,7 @@ const TOR_MODES: { value: TorMode; label: string }[] = [
 ];
 
 const HINT: Record<TorMode, string> = {
-  auto: "The Tor on this machine if it answers, the built-in one otherwise.",
+  auto: "The Tor on this machine if it answers and is yours, the built-in one otherwise.",
   system: "Only the Tor on this machine, at the address below.",
   embedded: "Only the built-in Tor. The first connection takes a little longer while it starts.",
 };
