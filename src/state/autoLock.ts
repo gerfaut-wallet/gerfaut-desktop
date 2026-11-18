@@ -3,9 +3,9 @@
 // On a computer, leaving is standing up: the window stays in front and
 // never loses the focus, so a delay counted from a change of window
 // would never lock in the case that matters. What is counted is the
-// time since the last gesture in Gerfaut — a key, a click, the wheel,
-// the mouse over the focused window — whether the window is in front
-// or not.
+// time since the last gesture in Gerfaut — a key, a click, and the
+// mouse, the wheel or a touch over the focused window — whether the
+// window is in front or not.
 //
 // "Immediately" locks as soon as the window loses the focus or is
 // hidden, and after a minute without a gesture while it stays in
@@ -126,7 +126,10 @@ export function useAutoLock(): void {
         event.stopImmediatePropagation();
       }
     };
-    const noteMove = () => {
+    // The mouse moving, the wheel turning or a finger landing reach a
+    // window behind another one too: they count only over the focused
+    // window. A key or a press arrives with the focus, or gives it.
+    const noteOver = () => {
       if (document.hasFocus()) note();
     };
 
@@ -146,9 +149,10 @@ export function useAutoLock(): void {
     // Not passive: the one that locks is cancelled.
     const actions = ["keydown", "pointerdown"] as const;
     for (const name of actions) window.addEventListener(name, noteAction, { capture: true });
-    const gestures = ["wheel", "touchstart"] as const;
-    for (const name of gestures) window.addEventListener(name, note, { capture: true, passive: true });
-    window.addEventListener("pointermove", noteMove, { capture: true, passive: true });
+    const passing = ["pointermove", "wheel", "touchstart"] as const;
+    for (const name of passing) {
+      window.addEventListener(name, noteOver, { capture: true, passive: true });
+    }
     window.addEventListener("blur", away);
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
@@ -157,8 +161,7 @@ export function useAutoLock(): void {
 
     return () => {
       for (const name of actions) window.removeEventListener(name, noteAction, { capture: true });
-      for (const name of gestures) window.removeEventListener(name, note, { capture: true });
-      window.removeEventListener("pointermove", noteMove, { capture: true });
+      for (const name of passing) window.removeEventListener(name, noteOver, { capture: true });
       window.removeEventListener("blur", away);
       window.removeEventListener("focus", check);
       window.removeEventListener("pageshow", check);

@@ -153,6 +153,22 @@ describe("locking when away", () => {
     focus.mockRestore();
   });
 
+  it("counts the wheel and a touch only over the focused window", () => {
+    mount("60");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    wait(30);
+    act(() => {
+      window.dispatchEvent(new WheelEvent("wheel"));
+    });
+    wait(20);
+    act(() => {
+      window.dispatchEvent(new Event("touchstart"));
+    });
+    wait(11);
+    expect(locked()).toBe(true);
+    focus.mockRestore();
+  });
+
   it("locks at the first key after an absence, before taking it as use", () => {
     // The check every few seconds may not have run while the window
     // sat behind another one; the key pressed on return must not move
