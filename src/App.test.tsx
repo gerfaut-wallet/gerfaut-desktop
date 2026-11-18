@@ -5015,7 +5015,6 @@ describe("the date of the last sync", () => {
       const status = within(await screen.findByRole("region", { name: "Watch status" }));
       const value = status.getByText("2 min ago");
       expect(value.closest(".text-pending")).toBe(null);
-      expect(status.queryByText(/^Last synced/)).not.toBeInTheDocument();
     });
 
     it("says in amber behind a clock a sync half an hour old", async () => {
@@ -5028,15 +5027,38 @@ describe("the date of the last sync", () => {
       expect(value.querySelector("[data-glyph='clock-alert']")).not.toBe(null);
     });
 
-    it("keeps the date of the last good sync under a failure, and its reason", async () => {
+    /** The value of the "Last sync" row, read with its label. */
+    async function lastSync() {
+      const status = within(await screen.findByRole("region", { name: "Watch status" }));
+      return status.getByText("Last sync").nextElementSibling as HTMLElement;
+    }
+
+    /** Read with its label, "Last sync: 4 min ago · Sync failed": the
+        age is the last good sync's, before the failure, on the row
+        itself, with the reason under it as before. */
+    it("dates the last good sync before a failure, in the row", async () => {
       const why = "sync failed via mempool.space: timed out";
       useUi.setState({ syncErrors: { [WALLET.id]: why } });
       withWallets([syncedAgo(4)]);
       renderApp();
-      const status = within(await screen.findByRole("region", { name: "Watch status" }));
-      expect(status.getByText("Sync failed")).toBeInTheDocument();
-      expect(status.getByText("Last synced 4 min ago")).toBeInTheDocument();
+      const value = await lastSync();
+      expect(value).toHaveTextContent(/^4 min ago · Sync failed$/);
+      expect(within(value).getByText(/4 min ago/).closest(".text-pending")).toBe(null);
+      const failed = within(value).getByText("Sync failed");
+      expect(failed).toHaveClass("text-pending");
+      expect(value.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
+      const status = within(screen.getByRole("region", { name: "Watch status" }));
       expect(status.getByText(why)).toBeInTheDocument();
+      expect(status.queryByText(/^Last synced/)).not.toBeInTheDocument();
+    });
+
+    it("says a failure alone when no sync ever got through", async () => {
+      useUi.setState({ syncErrors: { [WALLET.id]: "timed out" } });
+      withWallets([{ ...WALLET, last_sync: null }]);
+      renderApp();
+      const value = await lastSync();
+      expect(value).toHaveTextContent(/^Sync failed$/);
+      expect(value.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
     });
   });
 

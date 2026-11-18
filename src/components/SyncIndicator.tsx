@@ -72,6 +72,8 @@ export function SyncIndicator({
   // element from one state to the next: a live region put in place
   // with its words already in it is not reliably read out. Growing old
   // is not announced: nothing happened, and the date says it when read.
+  // The words carry the baseline, not the glyph: a line that gains one
+  // keeps its box, and the header under it does not move.
   return (
     <span
       className={`inline-flex items-center gap-1.5 font-ui text-xs font-medium tracking-wide ${
@@ -80,7 +82,7 @@ export function SyncIndicator({
       title={sync.state === "failed" ? sync.message : undefined}
     >
       {warned && <SyncGlyph state={warned} />}
-      <span>
+      <span className="self-baseline">
         <span aria-live="polite">{said}</span>
         {rest && ` ${rest}`}
       </span>

@@ -31,7 +31,7 @@ import {
   UNKNOWN,
 } from "../lib/format";
 import { isCommandError } from "../lib/ipc";
-import type { PriceRange, TxSummary, WalletMeta, WalletSnapshot } from "../lib/ipc";
+import type { PriceRange, SyncStamp, TxSummary, WalletMeta, WalletSnapshot } from "../lib/ipc";
 import { policyDigest } from "../lib/policy";
 import { balanceSeries } from "../lib/series";
 import {
@@ -550,33 +550,47 @@ function ShortcutsCard() {
 }
 
 /** The value of the "Last sync" row. A first sync that runs has no
-    date yet, and "never" would be read as an answer. */
+    date yet, and "never" would be read as an answer. A failure leaves
+    the figures of the last good sync on screen: the row dates them
+    before it says the failure, so the age reads as the last sync's,
+    not the failure's. Every value is the same box, glyph or not: the
+    words carry the baseline, so a state that gains a glyph does not
+    move the rows under it. */
 function lastSyncValue(fresh: Freshness, now: number): ReactNode {
+  const ago = (stamp: SyncStamp, after = "") => (
+    <span className="tabular self-baseline">{`${relativeTime(stamp.at, now)}${after}`}</span>
+  );
   switch (fresh.state) {
     case "failed":
       return (
-        <span className="inline-flex items-center gap-1 text-pending">
-          <SyncGlyph state="failed" />
-          Sync failed
+        <span className="inline-flex items-center gap-1">
+          {fresh.stamp && ago(fresh.stamp, " · ")}
+          <span className="flex text-pending">
+            <SyncGlyph state="failed" />
+          </span>
+          <span className="self-baseline text-pending">Sync failed</span>
         </span>
       );
     case "stale":
       return (
         <span className="inline-flex items-center gap-1 text-pending">
           <SyncGlyph state="stale" />
-          <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>
+          {ago(fresh.stamp)}
         </span>
       );
     case "syncing":
-      return fresh.stamp ? (
-        <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>
-      ) : (
-        "Syncing…"
-      );
     case "fresh":
-      return <span className="tabular">{relativeTime(fresh.stamp.at, now)}</span>;
+      return (
+        <span className="inline-flex items-center gap-1">
+          {fresh.stamp ? ago(fresh.stamp) : <span className="self-baseline">Syncing…</span>}
+        </span>
+      );
     case "never":
-      return "never";
+      return (
+        <span className="inline-flex items-center gap-1">
+          <span className="self-baseline">never</span>
+        </span>
+      );
   }
 }
 
@@ -615,16 +629,10 @@ function StatusCard({
     },
     now,
   );
-  const rows: { label: string; value: ReactNode; note?: string; detail?: string }[] = [
+  const rows: { label: string; value: ReactNode; detail?: string }[] = [
     {
       label: "Last sync",
       value: lastSyncValue(fresh, now),
-      // A failure leaves the figures of the last good sync on screen:
-      // the row still dates them.
-      note:
-        fresh.state === "failed" && fresh.stamp
-          ? `Last synced ${relativeTime(fresh.stamp.at, now)}`
-          : undefined,
       // Why, under the row rather than behind a hover: the core states
       // it in a sentence, and a sentence is read where it lands.
       detail: error ?? undefined,
@@ -675,16 +683,13 @@ function StatusCard({
             key={row.label}
             className={clsx(
               "flex items-baseline justify-between",
-              row.detail || row.note ? "flex-wrap gap-x-3 gap-y-1" : "gap-3",
+              row.detail ? "flex-wrap gap-x-3 gap-y-1" : "gap-3",
             )}
           >
             <dt className="font-ui text-xs text-muted">{row.label}</dt>
             <dd className="min-w-0 truncate text-right font-ui text-[13px] text-text">
               {row.value}
             </dd>
-            {row.note && (
-              <dd className="basis-full font-ui text-xs text-muted">{row.note}</dd>
-            )}
             {row.detail && (
               <dd className="line-clamp-2 basis-full font-ui text-xs text-muted" title={row.detail}>
                 {row.detail}
