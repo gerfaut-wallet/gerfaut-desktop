@@ -16,6 +16,7 @@ const STATUS: TorStatus = {
   bootstrap_percent: 0,
   error: null,
   embedded_available: true,
+  system_socks_owner: null,
 };
 
 /** The section, with a vault whose answer to a new mode the test gives

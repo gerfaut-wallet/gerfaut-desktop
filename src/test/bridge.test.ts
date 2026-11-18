@@ -329,6 +329,13 @@ const torMode: Schema<ipc.TorMode> = literal("TorMode", "auto", "system", "embed
 const torSettings = object<ipc.TorSettings>("TorSettings")({ mode: torMode, socks_proxy: nullable(str) });
 const torVia: Schema<ipc.TorVia> = literal("TorVia", "system", "embedded");
 const torRoute = object<ipc.TorRoute>("TorRoute")({ socks: str, via: torVia });
+const loopbackOwner: Schema<ipc.LoopbackOwner> = literal(
+  "LoopbackOwner",
+  "this_account",
+  "system",
+  "other_account",
+  "unknown",
+);
 const torStatus = object<ipc.TorStatus>("TorStatus")({
   mode: torMode,
   socks_proxy: str,
@@ -339,6 +346,7 @@ const torStatus = object<ipc.TorStatus>("TorStatus")({
   bootstrap_percent: num,
   error: nullable(str),
   embedded_available: bool,
+  system_socks_owner: nullable(loopbackOwner),
 });
 const lockKind: Schema<ipc.LockKind> = literal("LockKind", "pin", "password");
 const appLock = object<ipc.AppLock>("AppLock")({ kind: lockKind, biometric: bool });
@@ -436,6 +444,7 @@ const settings = object<ipc.Settings>("Settings")({
   app_prefs: record(str),
   electrum_certs: record(str),
   app_lock: nullable(appLock),
+  retired_servers: optional(partialRecord(network, str)),
   tor: torSettings,
   preferences,
 });
@@ -764,6 +773,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   LockKind: lockKind,
   LockState: lockState,
   LockVerdict: lockVerdict,
+  LoopbackOwner: loopbackOwner,
   Network: network,
   NewTx: newTx,
   Notice: { away: LIVE_STAYS_IN_RUST },

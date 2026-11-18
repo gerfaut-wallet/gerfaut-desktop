@@ -508,6 +508,11 @@ export interface TorRoute {
   via: TorVia;
 }
 
+/** Who runs the proxy that answers on a loopback address, as the core
+    could tell: this account, the system, another account, or nobody it
+    could read. */
+export type LoopbackOwner = "this_account" | "system" | "other_account" | "unknown";
+
 /** Where Tor stands right now, mirroring `TorStatus` in gerfaut-core. */
 export interface TorStatus {
   mode: TorMode;
@@ -522,6 +527,9 @@ export interface TorStatus {
   error: string | null;
   /** Whether this build carries the built-in client. */
   embedded_available: boolean;
+  /** Who runs the proxy at `socks_proxy`, when it answers on a loopback
+      address and the core looked; null when there is nothing to say. */
+  system_socks_owner: LoopbackOwner | null;
 }
 
 export type LockKind = "pin" | "password";
@@ -549,6 +557,10 @@ export interface Settings {
   electrum_certs: Record<string, string>;
   /** The lock in place, without its hash; null when there is none. */
   app_lock: AppLock | null;
+  /** Per network, the name of the public server the person chose that
+      the catalogue no longer offers. Absent when no network has one,
+      and behind the lock. */
+  retired_servers?: Partial<Record<Network, string>>;
   /** How `.onion` backends reach Tor. */
   tor: TorSettings;
   /** What both apps keep with the same meaning; `app_prefs` holds what
