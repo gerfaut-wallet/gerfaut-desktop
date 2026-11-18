@@ -223,6 +223,16 @@ fn write_owner_only(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     .write_all(bytes)
 }
 
+/// Writes the file a save dialog settled on, if the app is still open.
+/// The lock may have fallen while the dialog was up: the vault was
+/// read before it opened, and what was read is not written behind the
+/// curtain.
+fn write_chosen_file(state: &AppState, path: &std::path::Path, bytes: &[u8]) -> CommandResult<()> {
+    state.unlocked()?;
+    write_owner_only(path, bytes)
+        .map_err(|e| internal(format!("could not write {}: {e}", path.display())))
+}
+
 /// Closes the vault's directory to other accounts on Unix. The core
 /// creates it that way, but the webview, or an earlier build, may have
 /// made it first with the usual mode, and the directory is the app's
@@ -697,8 +707,7 @@ async fn export_transactions_csv(
     let Some(path) = show_dialog(dialog, DialogKind::Save).await? else {
         return Ok(None);
     };
-    write_owner_only(&path, result.csv.as_bytes())
-        .map_err(|e| internal(format!("could not write {}: {e}", path.display())))?;
+    write_chosen_file(&state, &path, result.csv.as_bytes())?;
     Ok(Some(result.rows))
 }
 
@@ -990,8 +999,7 @@ async fn save_backup_file(
     let Some(path) = show_dialog(dialog, DialogKind::Save).await? else {
         return Ok(false);
     };
-    write_owner_only(&path, &bytes)
-        .map_err(|e| internal(format!("could not write {}: {e}", path.display())))?;
+    write_chosen_file(&state, &path, &bytes)?;
     Ok(true)
 }
 
@@ -1008,19 +1016,27 @@ async fn pick_backup_file(
     state: tauri::State<'_, AppState>,
 ) -> CommandResult<Option<PickedBackup>> {
     state.unlocked()?;
-    use std::io::Read;
-
     let dialog = file_dialog(&app)
         .add_filter("Gerfaut backup", &["gerfaut"])
         .add_filter("All files", &["*"]);
     let Some(path) = show_dialog(dialog, DialogKind::Open).await? else {
         return Ok(None);
     };
+    read_picked_backup(&state, &path).map(Some)
+}
+
+/// Reads the file an open dialog settled on, if the app is still open:
+/// the lock may have fallen while the dialog was up, and what the file
+/// holds is not handed to a renderer behind the curtain.
+fn read_picked_backup(state: &AppState, path: &std::path::Path) -> CommandResult<PickedBackup> {
+    use std::io::Read;
+
+    state.unlocked()?;
     let unreadable =
         |e: std::io::Error| internal(format!("could not read {}: {e}", path.display()));
     let limit = gerfaut_core::backup::MAX_BACKUP_TEXT;
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)
+    std::fs::File::open(path)
         .map_err(unreadable)?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
@@ -1035,10 +1051,10 @@ async fn pick_backup_file(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    Ok(Some(PickedBackup {
+    Ok(PickedBackup {
         name,
         data: data_encoding::BASE64.encode(&bytes),
-    }))
+    })
 }
 
 /// Opens a backup and lists what it holds, before anything is added.
@@ -1981,6 +1997,38 @@ mod tests {
         // And Ctrl+L shuts it again.
         runtime.block_on(super::lock_vault(&state)).unwrap();
         assert_eq!(state.unlocked().unwrap_err().kind, "locked");
+    }
+
+    /// A file dialog can stay up past the delay: the lock that falls
+    /// meanwhile stops the write and the read that were to follow it.
+    #[test]
+    fn a_lock_that_falls_during_a_dialog_stops_what_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, runtime) = locked_state(dir.path());
+        let files = tempfile::tempdir().unwrap();
+
+        let written = files.path().join("transactions.csv");
+        let refused = super::write_chosen_file(&state, &written, b"date,amount\n").unwrap_err();
+        assert_eq!(refused.kind, "locked");
+        assert!(!written.exists());
+
+        let picked = files.path().join("backup.gerfaut");
+        std::fs::write(&picked, b"sealed").unwrap();
+        let refused = super::read_picked_backup(&state, &picked).unwrap_err();
+        assert_eq!(refused.kind, "locked");
+
+        // Open again, both go through.
+        assert!(
+            runtime
+                .block_on(super::verify_lock(&state, "246813"))
+                .unwrap()
+                .unlocked
+        );
+        super::write_chosen_file(&state, &written, b"date,amount\n").unwrap();
+        assert_eq!(std::fs::read(&written).unwrap(), b"date,amount\n");
+        let backup = super::read_picked_backup(&state, &picked).unwrap();
+        assert_eq!(backup.name, "backup.gerfaut");
+        assert_eq!(backup.data, data_encoding::BASE64.encode(b"sealed"));
     }
 
     /// Shutting a vault with no lock on it would leave no secret to
