@@ -1,8 +1,18 @@
-import { mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, renderHook } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_COPIED, UNGUARDED, copiedWords, stayWords, useClipboard } from "./clipboard";
+import {
+  CLIPBOARD_NOT_CLEARED,
+  NOT_CLEARED,
+  NOT_COPIED,
+  UNGUARDED,
+  copiedWords,
+  stayWords,
+  useClipboard,
+  useClipboardEvents,
+} from "./clipboard";
 import { useUi } from "./store";
 
 /** The commands the copies sent, with what they carried. */
@@ -125,5 +135,45 @@ describe("the words", () => {
     expect(copiedWords("Descriptor copied", { kept: false, seconds: 60 })).toBe(
       "Descriptor copied for 1 minute",
     );
+  });
+});
+
+describe("a secret the clearing gave up on", () => {
+  beforeEach(() => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+  });
+  afterEach(() => clearMocks());
+
+  /** The Rust side kept a copy on the clipboard after every try: the
+      person is told, and the toast stays long enough to read. */
+  it("is said in a toast the moment the Rust side reports it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      renderHook(() => useClipboardEvents());
+      // Listening is asynchronous: give the listener a turn.
+      await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(useUi.getState().toast).toBeNull();
+
+      await act(() => emit(CLIPBOARD_NOT_CLEARED, null));
+      await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(useUi.getState().toast).toBe(NOT_CLEARED);
+      expect(NOT_CLEARED).toBe("Could not clear the clipboard. Copy something else over it.");
+      // Past a usual toast, still there.
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(useUi.getState().toast).toBe(NOT_CLEARED);
+      await act(() => vi.advanceTimersByTimeAsync(2500));
+      expect(useUi.getState().toast).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing once the window stopped listening", async () => {
+    const { unmount } = renderHook(() => useClipboardEvents());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    unmount();
+    await act(() => emit(CLIPBOARD_NOT_CLEARED, null));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(useUi.getState().toast).toBeNull();
   });
 });

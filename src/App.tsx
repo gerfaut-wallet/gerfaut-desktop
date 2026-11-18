@@ -6,6 +6,7 @@ import { EmptyState } from "./components/EmptyState";
 import { Toast } from "./components/Toast";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { Sidebar } from "./shell/Sidebar";
+import { useClipboardEvents } from "./state/clipboard";
 import { useLiveEvents } from "./state/live";
 import { useSyncRefresh } from "./state/syncRefresh";
 import { useSyncEvents, useSyncingAny } from "./state/walletSync";
@@ -182,6 +183,9 @@ export default function App() {
   });
   useLiveEvents(lockSeen && !locked);
   useSyncEvents(lockSeen && !locked);
+  // A secret the clearing could not take off the clipboard is told of
+  // wherever the person is, lock screen included.
+  useClipboardEvents();
 
   // A look at the latest release, at most once a day and never behind
   // the lock: see `state/update`.
