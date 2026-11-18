@@ -143,9 +143,10 @@ canonical_rpm() {
 # leaves behind, with the plugin, the runtime and the environment the
 # bundler used: the bundler's last step, repeated. Before that it checks
 # the GStreamer plugins are in, gives GStreamer a registry of its own,
-# takes four libraries out and fixes two things that depend on the
-# machine. The contents of the files it keeps are left as they are, but
-# for the line it adds to the GStreamer hook.
+# takes four libraries out, checks every library left against a
+# committed list and fixes two things that depend on the machine. The
+# contents of the files it keeps are left as they are, but for the line
+# it adds to the GStreamer hook.
 #
 # The GStreamer plugins. WebKit plays every <video> through GStreamer,
 # the camera of the QR scanner included, and linuxdeploy bundles the
@@ -203,6 +204,13 @@ canonical_rpm() {
 # with an image older than the commit kept that date, a build with a
 # newer image did not. Every file and directory is dated
 # SOURCE_DATE_EPOCH first.
+#
+# The libraries. The checks above name the files the recipe knows of. A
+# new image can bring others no one asked for, loaded ahead of the
+# system's, as the OpenSSL of shout2 would have been: every file under
+# usr/lib of the AppDir, once the Wayland libraries are out, is compared
+# with linux/appimage-libs.txt, and one more or one less stops the
+# build (check_appimage_libs).
 rewrite_appimage() {
     local appimage="$1" appdir lib plugin left name link best icon size preference hook registry
     appdir="$(find "$(dirname "$appimage")" -mindepth 1 -maxdepth 1 -type d -name '*.AppDir')"
@@ -243,6 +251,7 @@ rewrite_appimage() {
     left="$(find "$appdir" -name 'libwayland-*')"
     [ -z "$left" ] || die "a Wayland library is still in the AppDir: $left"
     log "AppImage: libwayland-client, -cursor, -egl and -server left to the system"
+    check_appimage_libs "$appdir"
     name="$(sed -n 's/^Icon=//p' "$appdir"/usr/share/applications/*.desktop)"
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "no single Icon= key in the desktop entry of the AppDir"
     link="$appdir/$name.png"
@@ -279,6 +288,29 @@ gstreamer_registry_line() {
     [[ "$id" =~ ^[A-Za-z0-9.-]+$ ]] || die "no single identifier in tauri.conf.json"
     # shellcheck disable=SC2016  # expanded by the hook, at every start
     printf 'export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-${HOME}/.cache}/%s/gstreamer-1.0/registry.x86_64.bin"\n' "$id"
+}
+
+# Every file and link under usr/lib of the AppDir against the list
+# committed in linux/appimage-libs.txt, whose comment lines and blank
+# lines are left out. Any difference stops the build with the diff, and
+# with the list as it would be, header kept, in build-info: once every
+# line of the diff is understood, that file goes over the committed one
+# in a commit of its own.
+check_appimage_libs() {
+    local appdir="$1" list="$APP/reproducible/linux/appimage-libs.txt"
+    local want="$WORK/appimage-libs.want" have="$WORK/appimage-libs.have"
+    [ -f "$list" ] || die "no $list"
+    { grep -v -e '^#' -e '^$' "$list" || true; } > "$want"
+    (cd "$appdir/usr/lib" && find . -mindepth 1 \( -type f -o -type l \) -printf '%P\n') | LC_ALL=C sort > "$have"
+    if ! diff -u --label committed --label AppDir "$want" "$have" > "$WORK/appimage-libs.diff"; then
+        cat "$WORK/appimage-libs.diff" >&2
+        {
+            awk '/^#/ || /^$/ { print; next } { exit }' "$list"
+            cat "$have"
+        } > "$OUT/build-info/appimage-libs.txt"
+        die "usr/lib of the AppDir differs from reproducible/linux/appimage-libs.txt (diff above: - only in the list, + only in the AppDir). A library the image brought can shadow the system's: find which package and which file pulls it in. Once every line is understood, copy build-info/appimage-libs.txt of the output over reproducible/linux/appimage-libs.txt and commit it."
+    fi
+    log "AppImage: the $(wc -l < "$have") files under usr/lib are those of linux/appimage-libs.txt"
 }
 
 # Nothing to rewrite. What is checked is that the file starts with the
