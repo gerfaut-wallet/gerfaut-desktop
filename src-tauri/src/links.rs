@@ -14,8 +14,11 @@
 //! into the bundle. The system's `xdg-open` and the tools it starts
 //! inherited all of it: on Ubuntu 26.04 the coreutils loaded the bundled
 //! `libsystemd.so.0`, older than they need, stopped on the missing
-//! symbol version, and no browser opened, without a word. Only the child
-//! is cleaned: the app keeps the libraries it was bundled with.
+//! symbol version, and no browser opened, without a word. The GStreamer
+//! hook also points `GST_REGISTRY_1_0` at the AppImage's own registry,
+//! in the user's cache: a browser built on GStreamer would write the
+//! system's plugins into it instead of the system's registry. Only the
+//! child is cleaned: the app keeps the libraries it was bundled with.
 
 use crate::{CommandError, CommandResult};
 
@@ -98,6 +101,10 @@ mod appimage {
     /// for the browser it started itself, and is left to it.
     const ANSWER: Duration = Duration::from_secs(5);
 
+    /// The variables the AppImage's hooks point outside the mount, at
+    /// files of the AppImage's own: they go whatever they hold.
+    const OWN: [&str; 1] = ["GST_REGISTRY_1_0"];
+
     /// Where the AppImage is mounted when the app runs from one: the
     /// `APPDIR` its runtime sets, or with only `APPIMAGE` set, the
     /// folder above the executable's `usr/bin`. `None` outside an
@@ -134,8 +141,9 @@ mod appimage {
     /// that neither it nor the browser loads anything from the bundle.
     /// A variable left with no entry goes, and so do the empty entries
     /// the launcher appends when a list was unset: an empty entry of
-    /// `PATH` or `LD_LIBRARY_PATH` reads as the current folder. A
-    /// variable with nothing under `root` is passed on as it is.
+    /// `PATH` or `LD_LIBRARY_PATH` reads as the current folder. The
+    /// variables of [`OWN`] go too. A variable with nothing under
+    /// `root` is passed on as it is.
     pub(super) fn outside(
         vars: impl IntoIterator<Item = (OsString, OsString)>,
         root: &Path,
@@ -143,6 +151,9 @@ mod appimage {
         let under = |entry: &[u8]| Path::new(OsStr::from_bytes(entry)).starts_with(root);
         vars.into_iter()
             .filter_map(|(name, value)| {
+                if OWN.iter().any(|own| name == *own) {
+                    return None;
+                }
                 let entries: Vec<&[u8]> = value.as_bytes().split(|&b| b == b':').collect();
                 if !entries.iter().any(|entry| under(entry)) {
                     return Some((name, value));
@@ -342,6 +353,11 @@ mod tests {
                     (
                         "GST_PTP_HELPER_1_0",
                         &format!("{ROOT}/usr/lib/gstreamer1.0/gstreamer-1.0/gst-ptp-helper"),
+                    ),
+                    // Outside the mount, and still the AppImage's.
+                    (
+                        "GST_REGISTRY_1_0",
+                        "/home/someone/.cache/com.gerfautwallet.gerfaut/gstreamer-1.0/registry.x86_64.bin",
                     ),
                     ("APPDIR", ROOT),
                     ("APPIMAGE", "/home/someone/Gerfaut_0.1.0_amd64.AppImage"),
