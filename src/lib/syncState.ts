@@ -49,6 +49,8 @@ export type SyncStep =
       with them: taken only while no sync of the wallet runs, and it
       never says whether one does. */
   | { type: "heard"; walletId: string; failure: string | null }
+  /** The wallet was removed: nothing of it is kept. */
+  | { type: "removed"; walletId: string }
   /** The core's list, asked for with this ticket. */
   | { type: "listed"; ticket: number; states: Record<string, CoreSyncState> }
   /** This window starts a sync of every wallet. */
@@ -128,6 +130,11 @@ export function syncStep(slice: SyncSlice, step: SyncStep): SyncSlice {
     case "heard":
       if (slice.syncTurns[step.walletId]?.running) return slice;
       return { ...slice, syncErrors: withFailure(slice.syncErrors, step.walletId, step.failure) };
+    case "removed": {
+      const { [step.walletId]: _turn, ...syncTurns } = slice.syncTurns;
+      const { [step.walletId]: _failure, ...syncErrors } = slice.syncErrors;
+      return { ...slice, syncTurns, syncErrors };
+    }
     case "listed":
       return Object.entries(step.states).reduce(
         (next, [walletId, state]) => tell(next, walletId, step.ticket, state),

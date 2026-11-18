@@ -5,10 +5,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FALSE_PROOF } from "../lib/ipc";
-import type { PriceQuote, SyncAllReport } from "../lib/ipc";
+import type { PriceQuote, SyncAllReport, WalletMeta } from "../lib/ipc";
 import { coreCase } from "../test/core";
 import { useUi } from "./store";
-import { liveAnswer, useSyncAll, useSyncWallet } from "./queries";
+import { keys, liveAnswer, useRemoveWallet, useSyncAll, useSyncWallet } from "./queries";
 
 const QUOTE: PriceQuote = {
   rate: 100_000,
@@ -149,5 +149,63 @@ describe("a sync of every wallet", () => {
     expect(useUi.getState().toast).toBe("Copied");
     act(() => result.current.all("signet"));
     await waitFor(() => expect(useUi.getState().toast).toBe("2 wallets synced"));
+  });
+});
+
+/** A removed wallet leaves nothing of itself in the window: the vault
+    forgets it, and so does the cache and the store, where its page,
+    its transaction and the state of its syncs would otherwise stay
+    until the app closes. What belongs to the wallets that stay is
+    kept. */
+describe("a removed wallet", () => {
+  afterEach(() => clearMocks());
+
+  it("leaves nothing in the cache or the store, and the others keep theirs", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "remove_wallet") return Promise.resolve();
+      if (cmd === "list_wallets") return Promise.resolve([{ id: "w2", name: "Savings" }]);
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wallets = [
+      { id: "w1", name: "Cold storage" },
+      { id: "w2", name: "Savings" },
+    ] as WalletMeta[];
+    client.setQueryData(keys.wallets("signet"), wallets);
+    for (const id of ["w1", "w2"]) {
+      client.setQueryData(keys.snapshot(id), { id });
+      client.setQueryData(keys.utxos(id), []);
+      client.setQueryData(keys.policy(id), {});
+      client.setQueryData(keys.receive(id), {});
+      client.setQueryData(keys.txDetail(id, "aa"), {});
+      client.setQueryData(["addresses", id, "receive"], []);
+    }
+    client.setQueryData(["recent-broadcasts", "signet"], [{ txid: "aa" }]);
+    client.setQueryData(["broadcast-status", "signet", "0200"], {});
+    useUi.setState({
+      activeWalletId: "w1",
+      selectedTxid: "aa",
+      syncErrors: { w1: "timed out", w2: "timed out" },
+      syncTurns: { w1: { ticket: 1, running: false }, w2: { ticket: 2, running: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useRemoveWallet(), { wrapper });
+
+    result.current.mutate("w1");
+    await waitFor(() => expect(useUi.getState().activeWalletId).toBeNull());
+
+    expect(useUi.getState().selectedTxid).toBeNull();
+    expect(useUi.getState().syncErrors).toEqual({ w2: "timed out" });
+    expect(Object.keys(useUi.getState().syncTurns)).toEqual(["w2"]);
+    const held = client
+      .getQueryCache()
+      .getAll()
+      .map((query) => JSON.stringify(query.queryKey));
+    expect(held.filter((key) => key.includes("w1"))).toEqual([]);
+    expect(held.filter((key) => key.includes("w2")).length).toBe(6);
+    expect(held.some((key) => key.includes("recent-broadcasts"))).toBe(false);
+    expect(held.some((key) => key.includes("broadcast-status"))).toBe(false);
+    expect(client.getQueryData<WalletMeta[]>(keys.wallets("signet"))).toEqual([wallets[1]]);
   });
 });
