@@ -1363,12 +1363,12 @@ describe("navigation", () => {
     expect(useUi.getState().activeWalletId).toBe("w-2");
   });
 
-  it("shows each wallet's own icon in the switcher", async () => {
+  it("shows each wallet's own icon in the switcher, a drawn device like a Lucide symbol", async () => {
     const second: WalletMeta = {
       ...WALLET,
       id: "w-2",
       name: "Lightning float",
-      icon: "snowflake",
+      icon: "swivel_key",
     };
     walletIpc({ list_wallets: () => [WALLET, second] });
     renderApp();
@@ -1376,7 +1376,8 @@ describe("navigation", () => {
     await screen.findByText("Bitcoin price");
 
     const trigger = sidebar().getByRole("button", { name: /wallet: cold storage/i });
-    expect(trigger.querySelector("[data-icon='wallet']")).not.toBeNull();
+    const symbol = trigger.querySelector("[data-icon='wallet']");
+    expect(symbol).not.toBeNull();
     await user.click(trigger);
     expect(
       screen.getByRole("menuitemradio", { name: /cold storage/i }).querySelector("[data-icon='wallet']"),
@@ -1384,13 +1385,19 @@ describe("navigation", () => {
     expect(
       screen
         .getByRole("menuitemradio", { name: /lightning float/i })
-        .querySelector("[data-icon='snowflake']"),
+        .querySelector("[data-icon='swivel_key']"),
     ).not.toBeNull();
 
     await user.click(screen.getByRole("menuitemradio", { name: /lightning float/i }));
     const next = sidebar().getByRole("button", { name: /wallet: lightning float/i });
-    expect(next.querySelector("[data-icon='snowflake']")).not.toBeNull();
+    const device = next.querySelector("[data-icon='swivel_key']");
     expect(next.querySelector("[data-icon='wallet']")).toBeNull();
+    // Drawn with the same frame as the symbol it replaced: an svg of the
+    // same size and stroke, hidden from screen readers like it.
+    expect(device?.tagName.toLowerCase()).toBe("svg");
+    for (const attribute of ["width", "height", "viewBox", "stroke", "stroke-width", "fill", "aria-hidden"]) {
+      expect(device?.getAttribute(attribute), attribute).toBe(symbol?.getAttribute(attribute));
+    }
   });
 
   it("reorders wallets by dragging them in the switcher", async () => {

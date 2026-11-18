@@ -1,16 +1,63 @@
 import { Shapes } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { clsx } from "clsx";
 import { Button } from "../../components/Button";
-import { WALLET_ICONS } from "../../lib/ipc";
 import type { WalletIconId } from "../../lib/ipc";
-import { WALLET_ICON, WALLET_ICON_LABEL } from "../../lib/walletIcons";
+import { WALLET_ICON, WALLET_ICON_LABEL, WALLET_ICON_SECTIONS } from "../../lib/walletIcons";
 
-/** The Icon action of a wallet row and the popover it opens: the seven
-    icons in a row, the current one marked. Arrow keys move, Enter and
-    Space choose, Escape and a click outside close, focus returns to
-    the action. */
+/** Tiles in a row of the grid, in every section. */
+const COLUMNS = 8;
+
+/** The grid as the eye reads it: each section's icons cut into rows of
+    eight, the sections one under the other. */
+const ROWS: readonly (readonly WalletIconId[])[] = WALLET_ICON_SECTIONS.flatMap(({ icons }) =>
+  Array.from({ length: Math.ceil(icons.length / COLUMNS) }, (_, row) =>
+    icons.slice(row * COLUMNS, (row + 1) * COLUMNS),
+  ),
+);
+
+/** Every icon in reading order, for Left, Right, Home and End. */
+const ORDER: readonly WalletIconId[] = ROWS.flat();
+
+/** Where an arrow key goes from an icon. Left and Right walk the reading
+    order and wrap; Up and Down keep the column, landing on the last tile
+    of a shorter row, and stop at the first and last rows. */
+function step(from: WalletIconId, key: string): WalletIconId {
+  if (key === "ArrowRight" || key === "ArrowLeft") {
+    const index = ORDER.indexOf(from) + (key === "ArrowRight" ? 1 : -1);
+    return ORDER[(index + ORDER.length) % ORDER.length];
+  }
+  const row = ROWS.findIndex((icons) => icons.includes(from));
+  const target = ROWS[row + (key === "ArrowDown" ? 1 : -1)];
+  if (!target) return from;
+  return target[Math.min(ROWS[row].indexOf(from), target.length - 1)];
+}
+
+/** Gap kept between the popover and the edge of what shows it. */
+const EDGE = 8;
+
+/** The part of the window an element can show in: the window cut by
+    every ancestor that clips its overflow. */
+function visibleBounds(node: HTMLElement): { top: number; bottom: number; left: number; right: number } {
+  const bounds = { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+    const rect = parent.getBoundingClientRect();
+    bounds.top = Math.max(bounds.top, rect.top);
+    bounds.bottom = Math.min(bounds.bottom, rect.bottom);
+    bounds.left = Math.max(bounds.left, rect.left);
+    bounds.right = Math.min(bounds.right, rect.right);
+  }
+  return bounds;
+}
+
+/** The Icon action of a wallet row and the popover it opens: the icons
+    in a grid of eight, under two section titles, the current one marked.
+    Arrow keys move, Enter and Space choose, Escape, Tab and a click
+    outside close, and focus returns to the action. The popover opens
+    under the action, or above it when there is no room below. */
 export function WalletIconPicker({
   name,
   value,
@@ -24,6 +71,8 @@ export function WalletIconPicker({
   onChoose: (icon: WalletIconId) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [above, setAbove] = useState(false);
+  const [alignLeft, setAlignLeft] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const groupId = useId();
@@ -32,6 +81,21 @@ export function WalletIconPicker({
     setOpen(false);
     if (refocus) rootRef.current?.querySelector<HTMLElement>("[aria-expanded]")?.focus();
   };
+
+  // Placed before it paints: under the action when it fits, above it
+  // when only that side does, else on whichever side has more room.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const group = groupRef.current;
+    if (!open || !root || !group) return;
+    const anchor = root.getBoundingClientRect();
+    const height = group.offsetHeight;
+    const bounds = visibleBounds(root);
+    const below = bounds.bottom - anchor.bottom - EDGE;
+    const over = anchor.top - bounds.top - EDGE;
+    setAbove(height > below && over > below);
+    setAlignLeft(anchor.right - group.offsetWidth < bounds.left + EDGE);
+  }, [open]);
 
   // Focus lands on the current icon; a click anywhere else closes.
   useEffect(() => {
@@ -44,27 +108,26 @@ export function WalletIconPicker({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
+  const focusIcon = (icon: WalletIconId) =>
+    groupRef.current?.querySelector<HTMLElement>(`[data-icon='${icon}']`)?.focus();
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(groupRef.current?.querySelectorAll<HTMLElement>("[role='radio']") ?? [])];
-    const index = items.indexOf(document.activeElement as HTMLElement);
+    const from = (document.activeElement as HTMLElement | null)?.dataset.icon as WalletIconId | undefined;
     switch (event.key) {
       case "ArrowRight":
-      case "ArrowDown":
-        event.preventDefault();
-        items[(index + 1) % items.length]?.focus();
-        break;
       case "ArrowLeft":
+      case "ArrowDown":
       case "ArrowUp":
         event.preventDefault();
-        items[(index - 1 + items.length) % items.length]?.focus();
+        focusIcon(from ? step(from, event.key) : value);
         break;
       case "Home":
         event.preventDefault();
-        items[0]?.focus();
+        focusIcon(ORDER[0]);
         break;
       case "End":
         event.preventDefault();
-        items[items.length - 1]?.focus();
+        focusIcon(ORDER[ORDER.length - 1]);
         break;
       case "Escape":
         event.preventDefault();
@@ -105,35 +168,66 @@ export function WalletIconPicker({
           role="radiogroup"
           aria-label={`Icon of ${name}`}
           onKeyDown={onKeyDown}
-          className="absolute right-0 top-full z-30 mt-1.5 flex gap-1 rounded-md border border-border bg-surface p-1.5 shadow-overlay"
+          className={clsx(
+            "absolute z-30 flex flex-col gap-2 rounded-md border border-border bg-surface p-1.5 shadow-overlay",
+            above ? "bottom-full mb-1.5" : "top-full mt-1.5",
+            alignLeft ? "left-0" : "right-0",
+          )}
         >
-          {WALLET_ICONS.map((icon) => {
-            const Glyph = WALLET_ICON[icon];
-            const current = icon === value;
-            return (
-              <button
-                key={icon}
-                type="button"
-                role="radio"
-                aria-checked={current}
-                aria-label={WALLET_ICON_LABEL[icon]}
-                title={WALLET_ICON_LABEL[icon]}
-                tabIndex={current ? 0 : -1}
-                onClick={() => choose(icon)}
-                className={clsx(
-                  "inline-flex size-10 cursor-pointer items-center justify-center rounded-md",
-                  "transition-colors duration-150 ease-out active:scale-[0.96]",
-                  current
-                    ? "bg-sunken text-primary ring-2 ring-inset ring-primary"
-                    : "text-muted hover:bg-sunken hover:text-text",
-                )}
-              >
-                <Glyph size={20} strokeWidth={1.5} aria-hidden />
-              </button>
-            );
-          })}
+          {WALLET_ICON_SECTIONS.map((section) => (
+            <Section key={section.title} title={section.title} icons={section.icons} value={value} onChoose={choose} />
+          ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function Section({
+  title,
+  icons,
+  value,
+  onChoose,
+}: {
+  title: string;
+  icons: readonly WalletIconId[];
+  value: WalletIconId;
+  onChoose: (icon: WalletIconId) => void;
+}) {
+  const titleId = useId();
+  return (
+    <div role="group" aria-labelledby={titleId}>
+      <div id={titleId} className="px-1 pb-1 font-ui text-xs text-muted">
+        {title}
+      </div>
+      <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${COLUMNS}, 2.5rem)` }}>
+        {icons.map((icon) => {
+          const Glyph = WALLET_ICON[icon];
+          const current = icon === value;
+          return (
+            <button
+              key={icon}
+              type="button"
+              role="radio"
+              data-icon={icon}
+              aria-checked={current}
+              aria-label={WALLET_ICON_LABEL[icon]}
+              title={WALLET_ICON_LABEL[icon]}
+              tabIndex={current ? 0 : -1}
+              onClick={() => onChoose(icon)}
+              className={clsx(
+                "inline-flex size-10 cursor-pointer items-center justify-center rounded-md",
+                "transition-colors duration-150 ease-out active:scale-[0.96]",
+                current
+                  ? "bg-sunken text-primary ring-2 ring-inset ring-primary"
+                  : "text-muted hover:bg-sunken hover:text-text",
+              )}
+            >
+              <Glyph size={20} strokeWidth={1.5} aria-hidden />
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

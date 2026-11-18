@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A wallet can wear the shape of a signing device: the icon picker in Settings › Wallets has a Devices section with 25 drawings, from sticks and small screens to cards, keypads and self-built boards, beside the seven symbols. The picker is now a grid of eight, and the arrow keys move through it by row and column.
 - While its window is open and unlocked, Gerfaut syncs your wallets again every 10 minutes. It used to sync once at startup, then only when Live heard a transaction. A sync that fails is tried again 10 minutes later.
 - The sidebar says when your wallets last synced, under "Sync all", on every page, such as "Synced 2 min ago". With several wallets, it dates the one synced longest ago. After a failed sync it reads "Sync failed" above the date of the last sync. With the sidebar folded, the date is in the tooltip of the sync button.
 
