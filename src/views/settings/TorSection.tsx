@@ -2,8 +2,9 @@ import { clsx } from "clsx";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/Button";
+import { Notice } from "../../components/Notice";
 import { OnionIcon } from "../../components/icons/OnionIcon";
-import type { TorMode, TorRoute, TorSettings } from "../../lib/ipc";
+import type { TorMode, TorRoute, TorSettings, TorStatus } from "../../lib/ipc";
 import { ipc, isCommandError } from "../../lib/ipc";
 import { keys } from "../../state/queries";
 import { FieldLabel, SectionCard, Segmented } from "./primitives";
@@ -26,6 +27,34 @@ const HINT: Record<TorMode, string> = {
     is an onion address, and not at all while Tor cannot be had. */
 export const PRICE_ROUTE =
   "When a backend is a .onion address, the price goes through Tor too, or is not fetched while Tor is out of reach.";
+
+/** What the card says of a proxy on this machine that another account
+    runs, or that Gerfaut cannot tell the owner of, or null when there
+    is nothing to say. In Automatic the app has already passed it over
+    for its own Tor, and nothing is at risk: amber. By name, in System
+    Tor, the traffic does go through it, and whoever runs it can see
+    where the syncs go: red, as the privacy of the person is at stake. */
+export function proxyOwnerNote(
+  status: Pick<TorStatus, "mode" | "socks_proxy" | "system_socks_owner">,
+): { tone: "alert" | "info"; text: string } | null {
+  const { mode, socks_proxy: proxy, system_socks_owner: owner } = status;
+  if (mode === "auto" && owner === "other_account") {
+    return {
+      tone: "info",
+      text: `Another account on this computer runs the proxy at ${proxy}, so Gerfaut uses its built-in Tor. If that proxy is yours, choose System Tor.`,
+    };
+  }
+  if (mode === "auto" && owner === "unknown") {
+    return {
+      tone: "info",
+      text: `Gerfaut can't tell which account runs the proxy at ${proxy}, so it uses its built-in Tor. If that proxy is yours, choose System Tor.`,
+    };
+  }
+  if (mode === "system" && owner === "other_account") {
+    return { tone: "alert", text: "Another account on this computer runs this proxy." };
+  }
+  return null;
+}
 
 /** The settings card for how `.onion` backends reach Tor. */
 export function TorSection({ tor }: { tor: TorSettings }) {
@@ -70,6 +99,10 @@ export function TorSection({ tor }: { tor: TorSettings }) {
     refetchInterval: connect.isPending ? 1000 : false,
   });
   const embedded = status.data?.embedded_available ?? false;
+  // The status is of the mode the vault holds: not shown for a mode
+  // chosen a moment ago and not yet taken.
+  const note =
+    status.data && status.data.mode === mode ? proxyOwnerNote(status.data) : null;
   const starting =
     connect.isPending && status.data?.running === true && !status.data.bootstrapped;
   // Read out in steps of ten: the line is a live region, and one fed
@@ -138,6 +171,8 @@ export function TorSection({ tor }: { tor: TorSettings }) {
             </p>
           </div>
         )}
+
+        {note && <Notice tone={note.tone}>{note.text}</Notice>}
 
         {route && (
           <p className="font-ui text-xs text-muted">
