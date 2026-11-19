@@ -15,7 +15,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::{CommandResult, internal};
 
@@ -26,6 +26,10 @@ pub(crate) const CLEAR_AFTER: Duration = Duration::from_secs(60);
 /// tries again this many times, this far apart, before giving up.
 const CLEAR_ATTEMPTS: u32 = 5;
 const CLEAR_RETRY: Duration = Duration::from_secs(1);
+
+/// Sent to the window when the clearing gave up with the secret still
+/// on the clipboard. It carries nothing.
+pub(crate) const EVENT_NOT_CLEARED: &str = "clipboard://not-cleared";
 
 /// The three things done with the system clipboard, behind a trait so
 /// the tests never touch the real one.
@@ -101,21 +105,35 @@ struct Held {
     generation: u64,
 }
 
+/// Opens a connection to the clipboard.
+type Open = Box<dyn Fn() -> Result<Box<dyn Board>, String> + Send + Sync>;
+
 /// The sensitive copies of this run.
-#[derive(Default)]
 pub(crate) struct SensitiveClipboard {
     held: Mutex<Held>,
+    open: Open,
+}
+
+impl Default for SensitiveClipboard {
+    fn default() -> Self {
+        SensitiveClipboard {
+            held: Mutex::default(),
+            open: Box::new(|| {
+                let board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+                Ok(Box::new(SystemBoard(board)))
+            }),
+        }
+    }
 }
 
 impl SensitiveClipboard {
-    /// A clipboard on a board of the test's making.
+    /// A clipboard whose connections are the test's making: the first
+    /// is opened at the first copy, as in the app.
     #[cfg(test)]
-    fn on(board: Box<dyn Board>) -> Self {
+    fn opening(open: impl Fn() -> Result<Box<dyn Board>, String> + Send + Sync + 'static) -> Self {
         SensitiveClipboard {
-            held: Mutex::new(Held {
-                board: Some(board),
-                ..Held::default()
-            }),
+            held: Mutex::default(),
+            open: Box::new(open),
         }
     }
 
@@ -124,8 +142,7 @@ impl SensitiveClipboard {
     pub(crate) fn copy(&self, text: &str) -> Result<u64, String> {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         if held.board.is_none() {
-            let board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-            held.board = Some(Box::new(SystemBoard(board)));
+            held.board = Some((self.open)()?);
         }
         let board = held.board.as_mut().expect("opened just above");
         if let Err(error) = board.put_secret(text) {
@@ -147,20 +164,30 @@ impl SensitiveClipboard {
         if held.generation != generation {
             return Expiry::LeftAlone;
         }
-        Self::clear_if_ours(&mut held)
+        self.clear_if_ours(&mut held)
     }
 
     /// The app is closing: a copy still on the clipboard leaves with it.
     pub(crate) fn expire_now(&self) {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = Self::clear_if_ours(&mut held);
+        let _ = self.clear_if_ours(&mut held);
     }
 
-    fn clear_if_ours(held: &mut Held) -> Expiry {
-        let Some(copied) = held.copied.as_deref() else {
+    fn clear_if_ours(&self, held: &mut Held) -> Expiry {
+        if held.copied.is_none() {
             return Expiry::LeftAlone;
-        };
-        let Some(board) = held.board.as_mut() else {
+        }
+        // A later copy that failed let go of the connection, while the
+        // earlier one may still be on the clipboard: open another to
+        // look, and to clear it. A clipboard that cannot be opened is
+        // as good as one another app holds: tried again, then said.
+        if held.board.is_none() {
+            match (self.open)() {
+                Ok(board) => held.board = Some(board),
+                Err(_) => return Expiry::Busy,
+            }
+        }
+        let (Some(copied), Some(board)) = (held.copied.as_deref(), held.board.as_mut()) else {
             return Expiry::LeftAlone;
         };
         let ours = match board.text() {
@@ -180,6 +207,27 @@ impl SensitiveClipboard {
     }
 }
 
+/// Tries a clearing up to `attempts` times, `pause` apart, for as long
+/// as it finds the clipboard busy. Answers what the last try found:
+/// [`Expiry::Busy`] means every try failed.
+async fn clear_with_retries<F, Fut>(attempts: u32, pause: Duration, mut expire: F) -> Expiry
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Expiry>,
+{
+    let mut last = Expiry::Busy;
+    for attempt in 0..attempts {
+        last = expire().await;
+        if last != Expiry::Busy {
+            break;
+        }
+        if attempt + 1 < attempts {
+            tokio::time::sleep(pause).await;
+        }
+    }
+    last
+}
+
 /// Copies a secret, kept out of the clipboard history, and clears it
 /// after [`CLEAR_AFTER`] unless something else was copied since. Answers
 /// the seconds it stays, for the confirmation to say. It reads nothing
@@ -196,17 +244,22 @@ pub(crate) async fn copy_sensitive(app: tauri::AppHandle, text: String) -> Comma
 
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(CLEAR_AFTER).await;
-        for _ in 0..CLEAR_ATTEMPTS {
-            let handle = app.clone();
-            let expiry = tauri::async_runtime::spawn_blocking(move || {
-                handle.state::<SensitiveClipboard>().expire(generation)
-            })
-            .await
-            .unwrap_or(Expiry::Busy);
-            if expiry != Expiry::Busy {
-                break;
+        let handle = app.clone();
+        let last = clear_with_retries(CLEAR_ATTEMPTS, CLEAR_RETRY, move || {
+            let handle = handle.clone();
+            async move {
+                tauri::async_runtime::spawn_blocking(move || {
+                    handle.state::<SensitiveClipboard>().expire(generation)
+                })
+                .await
+                .unwrap_or(Expiry::Busy)
             }
-            tokio::time::sleep(CLEAR_RETRY).await;
+        })
+        .await;
+        if last == Expiry::Busy {
+            // The secret is still there and nothing will take it off:
+            // the person is told, and clears it themselves.
+            let _ = app.emit(EVENT_NOT_CLEARED, ());
         }
     });
     Ok(CLEAR_AFTER.as_secs())
@@ -214,7 +267,7 @@ pub(crate) async fn copy_sensitive(app: tauri::AppHandle, text: String) -> Comma
 
 #[cfg(test)]
 mod tests {
-    use super::{Board, Expiry, SensitiveClipboard};
+    use super::{Board, Expiry, SensitiveClipboard, clear_with_retries};
     use std::sync::{Arc, Mutex};
 
     /// A clipboard in memory, shared with the test so it can play the
@@ -261,7 +314,11 @@ mod tests {
 
     fn fake() -> (SensitiveClipboard, FakeBoard) {
         let board = FakeBoard::default();
-        (SensitiveClipboard::on(Box::new(board.clone())), board)
+        let opened = board.clone();
+        (
+            SensitiveClipboard::opening(move || Ok(Box::new(opened.clone()))),
+            board,
+        )
     }
 
     /// A clipboard that refused a copy is let go of: the next copy opens
@@ -273,6 +330,46 @@ mod tests {
         assert!(clipboard.copy("wpkh(...)").is_err());
         assert!(clipboard.held.lock().unwrap().board.is_none());
         assert_eq!(board.holds(), None);
+    }
+
+    /// A copy that failed after one that went through must not leave
+    /// the first on the clipboard for good: the connection it let go of
+    /// is opened again for the clearing, and when it cannot be, the
+    /// answer is `Busy`, which is what sends the window its warning.
+    #[test]
+    fn a_failed_second_copy_does_not_keep_the_first_from_being_cleared() {
+        let (clipboard, board) = fake();
+        let first = clipboard.copy("wpkh(FIRST)").unwrap();
+        *board.refuses.lock().unwrap() = true;
+        assert!(clipboard.copy("wpkh(SECOND)").is_err());
+        *board.refuses.lock().unwrap() = false;
+        assert!(clipboard.held.lock().unwrap().board.is_none());
+        assert_eq!(board.holds().as_deref(), Some("wpkh(FIRST)"));
+        assert_eq!(clipboard.expire(first), Expiry::Cleared);
+        assert_eq!(board.holds(), None);
+    }
+
+    #[test]
+    fn a_clipboard_that_cannot_be_opened_for_the_clearing_is_reported() {
+        let refused = std::sync::Arc::new(Mutex::new(false));
+        let board = FakeBoard::default();
+        let (opened, no) = (board.clone(), refused.clone());
+        let clipboard = SensitiveClipboard::opening(move || {
+            if *no.lock().unwrap() {
+                Err("no connection".to_owned())
+            } else {
+                Ok(Box::new(opened.clone()))
+            }
+        });
+        let first = clipboard.copy("wpkh(FIRST)").unwrap();
+        *board.refuses.lock().unwrap() = true;
+        assert!(clipboard.copy("wpkh(SECOND)").is_err());
+        *refused.lock().unwrap() = true;
+        assert_eq!(clipboard.expire(first), Expiry::Busy);
+        // Still known as Gerfaut's: the next try finds it and clears it.
+        *refused.lock().unwrap() = false;
+        *board.refuses.lock().unwrap() = false;
+        assert_eq!(clipboard.expire(first), Expiry::Cleared);
     }
 
     #[test]
@@ -347,5 +444,51 @@ mod tests {
         board.user_copies("wpkh(DESCRIPTOR)");
         clipboard.expire_now();
         assert_eq!(board.holds().as_deref(), Some("wpkh(DESCRIPTOR)"));
+    }
+
+    /// A clipboard that stays held through every try is not given up
+    /// on in silence: the answer is `Busy`, which is what sends the
+    /// window its warning, and every try was made.
+    #[test]
+    fn a_clipboard_busy_through_every_try_is_reported() {
+        let (clipboard, board) = fake();
+        let generation = clipboard.copy("wpkh(DESCRIPTOR)").unwrap();
+        *board.busy.lock().unwrap() = true;
+        let tries = std::cell::Cell::new(0u32);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let last = runtime.block_on(clear_with_retries(5, std::time::Duration::ZERO, || {
+            tries.set(tries.get() + 1);
+            std::future::ready(clipboard.expire(generation))
+        }));
+        assert_eq!(last, Expiry::Busy);
+        assert_eq!(tries.get(), 5);
+        assert_eq!(board.holds().as_deref(), Some("wpkh(DESCRIPTOR)"));
+    }
+
+    /// A clipboard that frees up in time is cleared, and nothing is
+    /// reported.
+    #[test]
+    fn a_clipboard_that_frees_up_is_cleared_without_a_warning() {
+        let (clipboard, board) = fake();
+        let generation = clipboard.copy("wpkh(DESCRIPTOR)").unwrap();
+        *board.busy.lock().unwrap() = true;
+        let tries = std::cell::Cell::new(0u32);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let last = runtime.block_on(clear_with_retries(5, std::time::Duration::ZERO, || {
+            tries.set(tries.get() + 1);
+            if tries.get() == 3 {
+                *board.busy.lock().unwrap() = false;
+            }
+            std::future::ready(clipboard.expire(generation))
+        }));
+        assert_eq!(last, Expiry::Cleared);
+        assert_eq!(tries.get(), 3);
+        assert_eq!(board.holds(), None);
     }
 }

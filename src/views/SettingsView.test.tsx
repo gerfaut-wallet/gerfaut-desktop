@@ -287,6 +287,81 @@ describe("saving a server address", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Put test.example.org in the host");
   });
 
+  /** A public server the catalogue no longer lists is no longer
+      asked: the core tries the public servers in turn, and the card
+      says so rather than showing Automatic as if it had been the
+      choice. The note is about the value chosen: it goes at the first
+      other choice, Automatic included, and is a panel under the card. */
+  describe("a server the catalogue no longer offers", () => {
+    const RETIRED = {
+      ...SETTINGS,
+      backends: {
+        mainnet: { type: "public_esplora", server: "electrum:retired.example.org" },
+      },
+      retired_servers: { mainnet: "retired.example.org" },
+    } as Settings;
+    const SAYS =
+      /The server you chose, retired\.example\.org, is no longer offered\. Gerfaut tries the public servers in turn until you choose another\./;
+
+    function mockServers() {
+      mockIPC((cmd) => {
+        if (cmd === "public_servers")
+          return [
+            {
+              id: "electrum:other.example.org",
+              label: "other.example.org",
+              protocol: "electrum",
+              url: "ssl://other.example.org:50002",
+              self_signed: false,
+            },
+          ];
+        return undefined;
+      });
+    }
+
+    it("is said under the card, and the list holds it as the value chosen", async () => {
+      mockServers();
+      renderBackend(() => {}, RETIRED);
+      const note = await screen.findByText(SAYS);
+      expect(note.closest("section")).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Public server" })).toHaveTextContent(
+        "retired.example.org",
+      );
+    });
+
+    it("goes at the first server picked", async () => {
+      mockServers();
+      renderBackend(() => {}, RETIRED);
+      const user = userEvent.setup();
+      expect(await screen.findByText(SAYS)).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "Public server" }));
+      await user.click(await screen.findByRole("option", { name: /other\.example\.org/ }));
+      expect(screen.queryByText(/is no longer offered/)).not.toBeInTheDocument();
+    });
+
+    it("goes when Automatic is picked, without a save", async () => {
+      mockServers();
+      renderBackend(() => {}, RETIRED);
+      const user = userEvent.setup();
+      expect(await screen.findByText(SAYS)).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "Public server" }));
+      await user.click(await screen.findByRole("option", { name: /Automatic/ }));
+      expect(screen.queryByText(/is no longer offered/)).not.toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Public server" })).toHaveTextContent("Automatic");
+    });
+  });
+
+  it("says nothing of a retired server for a network that has none", async () => {
+    mockIPC((cmd) => (cmd === "public_servers" ? [] : undefined));
+    renderBackend(() => {}, {
+      ...SETTINGS,
+      backends: { mainnet: { type: "public_esplora" } },
+      retired_servers: { signet: "retired.example.org" },
+    });
+    await screen.findByRole("combobox", { name: "Public server" });
+    expect(screen.queryByText(/is no longer offered/)).not.toBeInTheDocument();
+  });
+
   it("says why the core would not store a setting", async () => {
     mockBackendIpc({
       kind: "electrum",

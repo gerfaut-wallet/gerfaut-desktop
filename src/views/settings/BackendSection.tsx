@@ -185,6 +185,19 @@ export function BackendSection({
   // same resolution the core makes.
   const known = servers.data?.some((server) => server.id === publicServer) ?? false;
   const chosen = known ? publicServer : "";
+  // The server the person chose is gone from the catalogue: the core
+  // tries the public servers in turn, and a save from this form stores
+  // Automatic. It stays in the list, greyed, for as long as it is the
+  // value chosen, and the note under the card goes with it: at the
+  // first other choice, Automatic included.
+  const retired = settings.retired_servers?.[network];
+  const storedId = current.type === "public_esplora" ? (current.server ?? "") : "";
+  const retiredChosen =
+    retired !== undefined &&
+    kind === "public_esplora" &&
+    storedId !== "" &&
+    publicServer === storedId &&
+    !known;
 
   /** What the form describes right now. The switch goes with every
       custom server, in the form the core stores: there while on, left
@@ -323,7 +336,7 @@ export function BackendSection({
           id="public-server"
           label="Public server"
           className="max-w-md"
-          value={chosen}
+          value={retiredChosen ? publicServer : chosen}
           onChange={(server) => {
             setPublicServer(server);
             clearRefusal();
@@ -334,6 +347,16 @@ export function BackendSection({
               label: "Automatic",
               hint: "Every public Esplora instance, tried in turn",
             },
+            ...(retiredChosen
+              ? [
+                  {
+                    value: publicServer,
+                    label: retired,
+                    hint: "No longer offered",
+                    disabled: true,
+                  },
+                ]
+              : []),
             ...(servers.data ?? []).map((server) => ({
               value: server.id,
               label: server.label,
@@ -439,102 +462,111 @@ export function BackendSection({
     (kind === "custom_electrum" && !tls) || (kind === "custom_esplora" && isPlainHttp(esploraUrl));
 
   return (
-    <SectionCard
-      icon={<Server size={18} strokeWidth={1.5} />}
-      title={`Backend · ${networkLabel}`}
-    >
-      <fieldset className="flex flex-col gap-3">
-        <legend className="sr-only">Chain data source</legend>
-        {(
-          [
-            {
-              value: "public_esplora",
-              label: "Public API",
-              hint: "Free, keyless servers, no setup. The operator that answers can see this wallet's addresses.",
-            },
-            {
-              value: "custom_esplora",
-              label: "My own Esplora",
-              hint: "An Esplora-compatible HTTP endpoint you run yourself.",
-            },
-            {
-              value: "custom_electrum",
-              label: "My own Electrum server",
-              hint: "electrs or Fulcrum, reachable over TLS or plain TCP.",
-            },
-          ] as const
-        ).map((option) => (
-          <div key={option.value}>
-            <label className="flex cursor-pointer items-start gap-3">
-              <input
-                type="radio"
-                name="backend"
-                value={option.value}
-                checked={kind === option.value}
-                onChange={() => {
-                  setKind(option.value);
-                  setScanError(null);
-                  clearRefusal();
-                  setOnion(false);
-                }}
-                className="mt-1"
-              />
-              <span>
-                <span className="block font-ui text-sm font-medium text-text">
-                  {option.label}
+    <div>
+      <SectionCard
+        icon={<Server size={18} strokeWidth={1.5} />}
+        title={`Backend · ${networkLabel}`}
+      >
+        <fieldset className="flex flex-col gap-3">
+          <legend className="sr-only">Chain data source</legend>
+          {(
+            [
+              {
+                value: "public_esplora",
+                label: "Public API",
+                hint: "Free, keyless servers, no setup. The operator that answers can see this wallet's addresses.",
+              },
+              {
+                value: "custom_esplora",
+                label: "My own Esplora",
+                hint: "An Esplora-compatible HTTP endpoint you run yourself.",
+              },
+              {
+                value: "custom_electrum",
+                label: "My own Electrum server",
+                hint: "electrs or Fulcrum, reachable over TLS or plain TCP.",
+              },
+            ] as const
+          ).map((option) => (
+            <div key={option.value}>
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="radio"
+                  name="backend"
+                  value={option.value}
+                  checked={kind === option.value}
+                  onChange={() => {
+                    setKind(option.value);
+                    setScanError(null);
+                    clearRefusal();
+                    setOnion(false);
+                  }}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-ui text-sm font-medium text-text">
+                    {option.label}
+                  </span>
+                  <span className="block max-w-md text-pretty font-ui text-xs text-muted">
+                    {option.hint}
+                  </span>
                 </span>
-                <span className="block max-w-md text-pretty font-ui text-xs text-muted">
-                  {option.hint}
-                </span>
-              </span>
-            </label>
-            {kind === option.value && (
-              <div className="mt-3 pl-7">{fields[option.value]}</div>
-            )}
-          </div>
-        ))}
-      </fieldset>
+              </label>
+              {kind === option.value && (
+                <div className="mt-3 pl-7">{fields[option.value]}</div>
+              )}
+            </div>
+          ))}
+        </fieldset>
 
-      {kind !== "public_esplora" && (
-        <>
-          <OwnNodeSwitch
-            checked={ownNode}
-            onChange={(on) => {
-              setOwnNode(on);
-              clearRefusal();
-            }}
-          />
-        </>
-      )}
-      {inTheClear && (
-        <p className="mt-3 max-w-[65ch] text-pretty font-ui text-xs text-muted">
-          Without TLS everything travels in the clear: anything on the path between this
-          machine and the server reads the addresses being watched.
-        </p>
-      )}
-      <div className="mt-4">
-        <Button
-          variant="primary"
-          onClick={() => void save()}
-          disabled={!valid}
-          busy={saving !== null}
-        >
-          {saving?.checking ? "Checking the certificate…" : "Save backend"}
-        </Button>
-        {saveError && (
-          <p role="alert" className="mt-2 font-ui text-sm text-muted">
-            {saveError}
+        {kind !== "public_esplora" && (
+          <>
+            <OwnNodeSwitch
+              checked={ownNode}
+              onChange={(on) => {
+                setOwnNode(on);
+                clearRefusal();
+              }}
+            />
+          </>
+        )}
+        {inTheClear && (
+          <p className="mt-3 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+            Without TLS everything travels in the clear: anything on the path between this
+            machine and the server reads the addresses being watched.
           </p>
         )}
-      </div>
-      <ScanQrModal
-        caption="Point the camera at the QR code your node prints beside its Electrum or Esplora app."
-        privateKey={PRIVATE_KEY_NOT_A_SERVER}
-        open={scanOpen}
-        onClose={() => setScanOpen(false)}
-        onScan={(text) => void applyScan(text)}
-      />
-    </SectionCard>
+        <div className="mt-4">
+          <Button
+            variant="primary"
+            onClick={() => void save()}
+            disabled={!valid}
+            busy={saving !== null}
+          >
+            {saving?.checking ? "Checking the certificate…" : "Save backend"}
+          </Button>
+          {saveError && (
+            <p role="alert" className="mt-2 font-ui text-sm text-muted">
+              {saveError}
+            </p>
+          )}
+        </div>
+        <ScanQrModal
+          caption="Point the camera at the QR code your node prints beside its Electrum or Esplora app."
+          privateKey={PRIVATE_KEY_NOT_A_SERVER}
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          onScan={(text) => void applyScan(text)}
+        />
+      </SectionCard>
+      {retiredChosen && (
+        // Under the card it is about, not inside it.
+        <Notice tone="info" className="mt-3">
+          The server you chose, {retired}, is no longer offered. Gerfaut tries the public servers
+          in turn until you choose another.
+        </Notice>
+      )}
+    </div>
   );
 }
 

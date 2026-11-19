@@ -14,6 +14,7 @@
 // An address or a transaction is on the chain for anyone to read: it
 // keeps the webview's plain clipboard.
 
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc } from "../lib/ipc";
 import { useUi } from "./store";
@@ -36,6 +37,13 @@ export const UNGUARDED =
 export const UNGUARDED_FOR_MS = 7000;
 /** What the toast says of a secret no clipboard took. */
 export const NOT_COPIED = "Not copied: the clipboard did not answer.";
+
+/** The Rust side gave up clearing a secret it had put on the clipboard
+    and the secret is still there. */
+export const CLIPBOARD_NOT_CLEARED = "clipboard://not-cleared";
+/** What the toast says then. The person is the only one who can clear
+    it now. */
+export const NOT_CLEARED = "Could not clear the clipboard. Copy something else over it.";
 
 async function write(text: string, sensitive: boolean): Promise<Copied> {
   if (sensitive) {
@@ -107,4 +115,31 @@ export function useClipboard({
   );
 
   return { copy, copied, failed };
+}
+
+/** Tells the person when the Rust side could not take a secret off the
+    clipboard after its minute, so it is not left there unknown. Same
+    toast length as the plain-clipboard warning: it asks for an act. */
+export function useClipboardEvents(): void {
+  const showToast = useUi((state) => state.showToast);
+  useEffect(() => {
+    let live = true;
+    let stop: (() => void) | undefined;
+    void listen(CLIPBOARD_NOT_CLEARED, () => {
+      if (live) showToast(NOT_CLEARED, UNGUARDED_FOR_MS);
+    })
+      .then((unlisten) => {
+        // A listener that cannot be removed, because the bridge is
+        // already gone, is a listener nobody will call.
+        if (live) stop = unlisten;
+        else void Promise.resolve().then(unlisten).catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+      void Promise.resolve()
+        .then(stop)
+        .catch(() => {});
+    };
+  }, [showToast]);
 }

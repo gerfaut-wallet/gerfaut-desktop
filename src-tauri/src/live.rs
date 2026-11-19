@@ -93,6 +93,12 @@ pub(crate) struct Announcer {
 }
 
 impl Announcer {
+    /// Drops what is held for a wallet that was removed: it has nothing
+    /// left to announce, and what is held names its transactions.
+    pub(crate) fn forget_wallet(&mut self, wallet_id: &str) {
+        self.held.remove(wallet_id);
+    }
+
     pub(crate) fn on_event(&mut self, event: LiveEvent) -> Outcome {
         match event {
             LiveEvent::Transaction(tx) => {
@@ -143,6 +149,9 @@ impl Announcer {
 pub(crate) struct LiveAlerts {
     /// The task reading the events; present while the watch runs.
     task: tokio::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// What the task holds until a wallet's sync is over. Here rather
+    /// than in the task, so that removing a wallet can reach it.
+    announcer: std::sync::Mutex<Announcer>,
     #[cfg(target_os = "linux")]
     shown: std::sync::Mutex<Shown>,
     /// The tags this run posts payments' toasts under.
@@ -154,6 +163,7 @@ impl Default for LiveAlerts {
     fn default() -> Self {
         LiveAlerts {
             task: tokio::sync::Mutex::new(None),
+            announcer: std::sync::Mutex::new(Announcer::default()),
             #[cfg(target_os = "linux")]
             shown: std::sync::Mutex::new(Shown::default()),
             #[cfg(windows)]
@@ -162,31 +172,122 @@ impl Default for LiveAlerts {
     }
 }
 
-/// Payments whose notice the notification server may still show, with
-/// the id the server gave it: the next notice of the same payment asks
-/// the server to replace that one. Far above what a wallet has pending
-/// at once; past it everything is forgotten, which only costs a notice
-/// shown beside the one it would have replaced.
+impl LiveAlerts {
+    fn announcer(&self) -> std::sync::MutexGuard<'_, Announcer> {
+        self.announcer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Forgets everything the app keeps in memory about a wallet that
+    /// was removed: the transactions held for its sync, and on Linux
+    /// the notices it posted, which are closed on the notification
+    /// server. On Windows and macOS nothing posted can be taken back,
+    /// and the notices already in the system's list stay there.
+    pub(crate) fn forget_wallet(&self, wallet_id: &str) {
+        self.announcer().forget_wallet(wallet_id);
+        #[cfg(target_os = "linux")]
+        {
+            let closing = self
+                .shown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .forget_wallet(wallet_id);
+            if !closing.is_empty() {
+                // The server is waited for on a thread of its own.
+                tauri::async_runtime::spawn_blocking(move || {
+                    for handle in closing {
+                        handle.close();
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// Payments whose notice the notification server may still show, and
+/// the handle of that notice: its id, which the next notice of the same
+/// payment asks the server to replace, and the means to close it. Far
+/// above what a wallet has pending at once; past it everything is
+/// forgotten, which only costs a notice shown beside the one it would
+/// have replaced, or one that stays when its wallet is removed.
 #[cfg(target_os = "linux")]
 const MAX_SHOWN: usize = 256;
 
+/// What a notice shown on the server is known by.
 #[cfg(target_os = "linux")]
-#[derive(Debug, Default)]
-pub(crate) struct Shown {
-    ids: HashMap<NoticeId, u32>,
+pub(crate) trait ServerId {
+    fn server_id(&self) -> u32;
 }
 
 #[cfg(target_os = "linux")]
-impl Shown {
+impl ServerId for notify_rust::NotificationHandle {
+    fn server_id(&self) -> u32 {
+        self.id()
+    }
+}
+
+/// The notices of this run still on the server: one per payment, which
+/// a later notice replaces, and the lines that count the rest of a sync,
+/// each with the wallet it is about.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
+    payments: HashMap<NoticeId, H>,
+    lines: Vec<(String, H)>,
+}
+
+#[cfg(target_os = "linux")]
+impl<H> Default for Shown<H> {
+    fn default() -> Self {
+        Shown {
+            payments: HashMap::new(),
+            lines: Vec::new(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl<H: ServerId> Shown<H> {
     fn server_id(&self, id: &NoticeId) -> Option<u32> {
-        self.ids.get(id).copied()
+        self.payments.get(id).map(ServerId::server_id)
     }
 
-    fn remember(&mut self, id: NoticeId, server_id: u32) {
-        if self.ids.len() >= MAX_SHOWN && !self.ids.contains_key(&id) {
-            self.ids.clear();
+    /// Takes the notices of a wallet out, for the caller to close.
+    fn forget_wallet(&mut self, wallet_id: &str) -> Vec<H> {
+        let mut closing = Vec::new();
+        let (gone, kept): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.payments)
+            .into_iter()
+            .partition(|(id, _)| id.wallet_id == wallet_id);
+        self.payments = kept;
+        closing.extend(gone.into_values());
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
+            .into_iter()
+            .partition(|(wallet, _)| wallet == wallet_id);
+        self.lines = kept;
+        closing.extend(gone.into_iter().map(|(_, handle)| handle));
+        closing
+    }
+
+    /// Keeps what was just shown for `notice`: a payment's under its id,
+    /// a line that names a wallet under that wallet, and nothing for the
+    /// line that names none.
+    fn remember(&mut self, id: Option<NoticeId>, wallet_id: Option<&str>, handle: H) {
+        match (id, wallet_id) {
+            (Some(id), _) => {
+                if self.payments.len() >= MAX_SHOWN && !self.payments.contains_key(&id) {
+                    self.payments.clear();
+                }
+                self.payments.insert(id, handle);
+            }
+            (None, Some(wallet_id)) => {
+                if self.lines.len() >= MAX_SHOWN {
+                    self.lines.clear();
+                }
+                self.lines.push((wallet_id.to_owned(), handle));
+            }
+            (None, None) => {}
         }
-        self.ids.insert(id, server_id);
     }
 }
 
@@ -265,8 +366,8 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         if let Some(server_id) = replaces {
             notification.id(server_id);
         }
-        if let (Ok(handle), Some(id)) = (notification.show(), notice.id) {
-            shown().remember(id, handle.id());
+        if let Ok(handle) = notification.show() {
+            shown().remember(notice.id, notice.wallet_id.as_deref(), handle);
         }
     });
     Ok(())
@@ -283,7 +384,7 @@ async fn notices_for(state: &AppState, wallet_id: &str, held: &Held) -> Vec<Noti
         return Vec::new();
     }
     let context = context(state).await;
-    state.manager.notices(wallet_id, held, &context)
+    state.manager.notices(wallet_id, held, &context).await
 }
 
 /// Posts what one wallet's sync amounts to. A notification that cannot
@@ -352,9 +453,8 @@ async fn claim_and_announce(app: &tauri::AppHandle, report: &SyncReport) -> bool
 
 /// Reads the events until the watch stops.
 async fn run(app: tauri::AppHandle, mut events: LiveEvents) {
-    let mut announcer = Announcer::default();
     while let Some(event) = events.next().await {
-        let outcome = announcer.on_event(event);
+        let outcome = app.state::<AppState>().live.announcer().on_event(event);
         if let Some((wallet_id, held)) = outcome.announce {
             announce(&app, &wallet_id, &held).await;
         }
@@ -418,6 +518,8 @@ pub(crate) async fn apply(app: &tauri::AppHandle) {
     match (wanted, task.is_some()) {
         (true, false) => {
             if let Ok(events) = state.manager.live_start().await {
+                // Each run starts with nothing held.
+                *state.live.announcer() = Announcer::default();
                 *task = Some(tauri::async_runtime::spawn(run(app.clone(), events)));
                 let _ = app.emit(EVENT_STATUS, ());
             }
@@ -669,6 +771,76 @@ mod tests {
         assert_eq!(later.announce, None);
     }
 
+    /// A wallet that is removed while its sync is held leaves nothing
+    /// to announce, and the wallets that stay keep what they hold.
+    #[test]
+    fn a_removed_wallet_leaves_nothing_held() {
+        let alerts = LiveAlerts::default();
+        let hold = |wallet_id: &str, txid: &str| {
+            alerts.announcer().on_event(LiveEvent::Transaction(tx(
+                wallet_id,
+                txid,
+                TxStage::Mempool,
+            )));
+        };
+        hold("w1", "a");
+        hold("w2", "b");
+        alerts.forget_wallet("w1");
+
+        let synced = |wallet_id: &str| {
+            alerts.announcer().on_event(LiveEvent::WalletSynced {
+                report: report(wallet_id, vec![], vec![]),
+            })
+        };
+        assert_eq!(synced("w1").announce, None);
+        assert_eq!(
+            synced("w2").announce.map(|(_, held)| held.first.len()),
+            Some(1)
+        );
+    }
+
+    /// A notice shown on the server, as the tests know it: its id, and
+    /// whether it was closed.
+    #[cfg(target_os = "linux")]
+    #[derive(Debug, PartialEq, Eq)]
+    struct Shows(u32);
+
+    #[cfg(target_os = "linux")]
+    impl ServerId for Shows {
+        fn server_id(&self) -> u32 {
+            self.0
+        }
+    }
+
+    /// A removed wallet's notices, those of a payment and the lines that
+    /// count the rest of a sync, are handed over to be closed; the
+    /// others stay, and a later notice of a payment that stays still
+    /// replaces its pending one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_removed_wallet_has_its_notices_closed_and_no_others() {
+        let id = |wallet_id: &str, txid: &str| NoticeId {
+            wallet_id: wallet_id.to_owned(),
+            txid: txid.to_owned(),
+        };
+        let mut shown: Shown<Shows> = Shown::default();
+        shown.remember(Some(id("w1", "a")), Some("w1"), Shows(11));
+        shown.remember(Some(id("w1", "b")), Some("w1"), Shows(12));
+        shown.remember(None, Some("w1"), Shows(13));
+        shown.remember(Some(id("w2", "a")), Some("w2"), Shows(21));
+        shown.remember(None, Some("w2"), Shows(22));
+        // The line that says more is waiting names no wallet: not kept.
+        shown.remember(None, None, Shows(99));
+
+        let mut closing = shown.forget_wallet("w1");
+        closing.sort_by_key(|handle| handle.0);
+        assert_eq!(closing, vec![Shows(11), Shows(12), Shows(13)]);
+        assert_eq!(shown.server_id(&id("w1", "a")), None);
+        assert_eq!(shown.server_id(&id("w2", "a")), Some(21));
+        assert_eq!(shown.forget_wallet("w2").len(), 2);
+        assert_eq!(shown.forget_wallet("w1"), Vec::<Shows>::new());
+    }
+
     /// A flood of wallet ids never grows the map without end.
     #[test]
     fn what_is_held_is_bounded() {
@@ -804,6 +976,49 @@ mod tests {
         assert_eq!(posted(), vec![]);
     }
 
+    /// A transaction held for a wallet that is removed before its sync
+    /// ends says nothing: the notice that would name it is never
+    /// composed.
+    #[test]
+    fn a_held_transaction_of_a_removed_wallet_posts_nothing() {
+        use gerfaut_core::input::ImportOptions;
+        use gerfaut_core::network::Network;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let state = AppState {
+            manager: WalletManager::open(dir.path(), VaultKey::Raw([7u8; 32])).unwrap(),
+            locked: AtomicBool::new(false),
+            live: LiveAlerts::default(),
+        };
+        let parsed = gerfaut_core::input::parse_input_with_options(
+            "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+            &ImportOptions::default(),
+        )
+        .unwrap();
+        let wallet = runtime
+            .block_on(
+                state
+                    .manager
+                    .add_wallet("Cold storage", &parsed, Network::Signet),
+            )
+            .unwrap();
+        runtime
+            .block_on(state.manager.set_preferences(alerts(true)))
+            .unwrap();
+        let held: Held = [tx(&wallet.id, "a", TxStage::Mempool)]
+            .into_iter()
+            .collect();
+        let posted = || runtime.block_on(notices_for(&state, &wallet.id, &held));
+        assert_eq!(posted().len(), 1, "posted while the wallet is there");
+
+        runtime
+            .block_on(state.manager.remove_wallet(&wallet.id))
+            .unwrap();
+        state.live.forget_wallet(&wallet.id);
+        assert_eq!(posted(), vec![]);
+    }
+
     /// The id the server gave a payment's notice is kept for the next
     /// notice of that payment, and what is kept stays bounded.
     #[cfg(target_os = "linux")]
@@ -813,15 +1028,20 @@ mod tests {
             wallet_id: "w".to_owned(),
             txid: format!("t{i}"),
         };
-        let mut shown = Shown::default();
+        let mut shown: Shown<Shows> = Shown::default();
+        let remember = |shown: &mut Shown<Shows>, i: usize, server_id: u32| {
+            shown.remember(Some(id(i)), Some("w"), Shows(server_id));
+        };
         assert_eq!(shown.server_id(&id(0)), None);
-        shown.remember(id(0), 7);
+        remember(&mut shown, 0, 7);
         assert_eq!(shown.server_id(&id(0)), Some(7));
-        shown.remember(id(0), 9);
+        remember(&mut shown, 0, 9);
         assert_eq!(shown.server_id(&id(0)), Some(9));
         for i in 1..(MAX_SHOWN * 3) {
-            shown.remember(id(i), 1);
-            assert!(shown.ids.len() <= MAX_SHOWN);
+            remember(&mut shown, i, 1);
+            shown.remember(None, Some("w"), Shows(2));
+            assert!(shown.payments.len() <= MAX_SHOWN);
+            assert!(shown.lines.len() <= MAX_SHOWN);
         }
     }
 

@@ -83,6 +83,9 @@ interface UiState {
   /** Opens Settings on one of its sections, from anywhere. */
   openSettings: (section: SettingsSection) => void;
   openWallet: (id: string) => void;
+  /** Drops everything this store holds that names a wallet which was
+      removed: the page it had open, its transaction, its sync state. */
+  forgetWallet: (id: string) => void;
   selectTx: (txid: string | null) => void;
   setAddWalletOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -225,6 +228,13 @@ export const useUi = create<UiState>((set, get) => ({
       view: state.view === "settings" ? "home" : state.view,
       selectedTxid: null,
     })),
+  forgetWallet: (id) => {
+    set((state) => ({
+      ...syncStep(state, { type: "removed", walletId: id }),
+      // The selected transaction belongs to the wallet on screen.
+      ...(state.activeWalletId === id ? { activeWalletId: null, selectedTxid: null } : {}),
+    }));
+  },
   selectTx: (selectedTxid) => set({ selectedTxid }),
   setAddWalletOpen: (addWalletOpen) => set({ addWalletOpen }),
   toggleSidebar: () => {

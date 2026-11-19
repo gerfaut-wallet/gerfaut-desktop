@@ -154,16 +154,30 @@ const MAX_STEM_CHARS: usize = 200;
 const MAX_EXTENSION_CHARS: usize = 16;
 
 /// Reduces a suggested file name to a bare name: anything before a
-/// separator goes, so do the characters no file system accepts, an
-/// overlong stem is cut, and what is left falls back when it is empty
+/// separator goes, so do the characters no file system accepts and the
+/// ones that reorder what is shown (a name that reads `report.csv` in
+/// the dialog and ends in `.exe`), an overlong stem is cut, and what is left falls back when it is empty
 /// or when Windows would read it as a device rather than a file.
 fn bare_file_name(suggested: &str, fallback: &str) -> String {
+    /// The text direction marks, embeddings, overrides and isolates:
+    /// format characters (Cf), which `is_control` does not cover.
+    fn changes_direction(c: char) -> bool {
+        matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    }
+
     let name: String = suggested
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .filter(|c| {
+            !c.is_control()
+                && !changes_direction(*c)
+                && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+        })
         .collect();
     let name = capped(name.trim().trim_end_matches(['.', ' ']));
     if name.is_empty() || is_device_name(&name) {
@@ -233,14 +247,28 @@ fn write_chosen_file(state: &AppState, path: &std::path::Path, bytes: &[u8]) -> 
         .map_err(|e| internal(format!("could not write {}: {e}", path.display())))
 }
 
-/// Closes the vault's directory to other accounts on Unix. The core
-/// creates it that way, but the webview, or an earlier build, may have
-/// made it first with the usual mode, and the directory is the app's
-/// own: its data directory, or in a development build the one
-/// `GERFAUT_DATA_DIR` names for a test instance.
+/// Closes the vault's directory to other accounts on Unix, creating it
+/// first when it does not exist. The core creates it that way, but the
+/// webview, or an earlier build, may have made it first with the usual
+/// mode, and the directory is the app's own: its data directory, or in
+/// a development build the one `GERFAUT_DATA_DIR` names for a test
+/// instance. Runs before anything is written there.
 #[cfg(unix)]
 fn restrict_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if !dir.try_exists()? {
+        // Only the last level is the app's own: its parents keep the
+        // usual mode.
+        if let Some(parent) = dir.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => return Ok(()),
+            // Made by someone else since the check: restrict it below.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
     let mode = std::fs::metadata(dir)?.permissions().mode();
     if mode & 0o077 != 0 {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700))?;
@@ -509,7 +537,11 @@ async fn rename_wallet(
 #[tauri::command]
 async fn remove_wallet(state: tauri::State<'_, AppState>, id: String) -> CommandResult<()> {
     state.unlocked()?;
-    Ok(state.manager.remove_wallet(&id).await?)
+    state.manager.remove_wallet(&id).await?;
+    // The core purged the vault; what the app keeps in memory for the
+    // wallet goes with it.
+    state.live.forget_wallet(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1187,8 +1219,8 @@ pub(crate) struct Startup(std::sync::Mutex<Option<CommandError>>);
 fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
     let data_dir =
         data_dir(app).map_err(|e| internal(format!("no data directory for the vault: {e}")))?;
-    let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
-    let manager = WalletManager::open(&data_dir, key)?;
+    // Closed to other accounts before the vault is written there. The
+    // vault key is not: it lives in the credential store.
     #[cfg(unix)]
     if let Err(error) = restrict_data_dir(&data_dir) {
         eprintln!(
@@ -1196,6 +1228,8 @@ fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
             data_dir.display()
         );
     }
+    let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
+    let manager = WalletManager::open(&data_dir, key)?;
     // A vault that holds a lock opens shut: the first frame the
     // webview draws is the lock screen, and until a secret goes
     // through, the commands below answer nothing about it.
@@ -1589,6 +1623,32 @@ mod tests {
         assert_eq!(mode(&data), 0o700);
     }
 
+    /// A data directory that does not exist yet is made closed to
+    /// other accounts from its first moment, under any umask, and the
+    /// directories above it keep the usual mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_data_directory_is_created_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("share");
+        let data = parent.join("data");
+        super::restrict_data_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        assert_ne!(mode(&parent) & 0o055, 0, "the parent is not the app's own");
+        // Again on the existing directory: nothing to change, no error.
+        super::restrict_data_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+        // A directory made by someone else is restricted, not replaced.
+        let theirs = root.path().join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o750)).unwrap();
+        super::restrict_data_dir(&theirs).unwrap();
+        assert_eq!(mode(&theirs), 0o700);
+    }
+
     /// Pasted material and a server address are read off the main
     /// thread and answer as before; what the core refuses comes back
     /// in its words, a descriptor miniscript would have panicked on
@@ -1878,6 +1938,34 @@ mod tests {
     fn characters_no_file_system_takes_are_dropped() {
         assert_eq!(bare_file_name("a:b*c?d\"e<f>g|h.csv", "x"), "abcdefgh.csv");
         assert_eq!(bare_file_name("trailing dots... ", "x"), "trailing dots");
+    }
+
+    /// A right-to-left override turns `report\u{202e}vsc.exe` into what
+    /// reads as `reportexe.csv` in a dialog: the controls never reach
+    /// the name, whatever their place in it.
+    #[test]
+    fn characters_that_reorder_the_name_are_dropped() {
+        assert_eq!(
+            bare_file_name("report\u{202e}vsc.exe", "x"),
+            "reportvsc.exe"
+        );
+        assert_eq!(
+            bare_file_name("\u{200f}a\u{200e}b\u{61c}.csv", "x"),
+            "ab.csv"
+        );
+        for c in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+            assert_eq!(
+                bare_file_name(&format!("a{c}b.csv"), "x"),
+                "ab.csv",
+                "{c:?}"
+            );
+        }
+        assert_eq!(bare_file_name("\u{202e}\u{2066}", "x"), "x");
+        // Letters of a right-to-left script are names like any other.
+        assert_eq!(
+            bare_file_name("\u{5d3}\u{5d5}\u{5d7}.csv", "x"),
+            "\u{5d3}\u{5d5}\u{5d7}.csv"
+        );
     }
 
     #[test]

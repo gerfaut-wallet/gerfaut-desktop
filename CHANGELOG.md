@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Overview keeps its two columns down to the smallest window. It used to stack its cards in one column under 1024 pixels, with the balance history below the fold.
 - In Settings › Wallets, the name of a wallet takes the room the row has. "Move up" and "Move down" no longer hold 88 pixels of it while they are hidden.
 - A policy that could not be loaded shows the error with a "Try again" button.
+- In Settings › Network, the Tor card says when a proxy on this computer is not taken for your own Tor: in Automatic, that another account runs it, or that Gerfaut cannot tell which account does, so the built-in Tor is used and System Tor overrides that; by name in System Tor, that another account runs the proxy and can see which servers Gerfaut reaches. The notes sit in a panel under their card. In Settings › Network, the backend card says when the public server you chose is no longer offered, and that Gerfaut tries the public servers in turn until you choose another.
+- Under "Lock when away", the help line says that Immediately does not lock when you go to a file dialog or the QR scanner that Gerfaut opened.
 - In "Add a wallet", an input that is refused is marked with an icon, as on the Broadcast page.
 - A button with a label that cannot be pressed yet is drawn hollow, with a thin edge and its label in grey. Faded to half strength, its label was too pale to read.
 - In the Transactions list, a transaction with 6 confirmations or more shows a small grey check in place of the green "Confirmed" pill. The pill stays for what still moves: "Pending", then the count of confirmations for the first 5.
@@ -64,6 +66,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A wallet that a server fooled with heights too high is repaired by the next server whose latest block is recent. A server that is far behind, with an old latest block, is refused and changes nothing in the wallet.
 - An Electrum certificate that has expired, is not valid yet or was issued for another host is refused with that reason. It used to read as a certificate nobody vouches for.
 - The build compiles only a revision of gerfaut-core that its main branch has reached. GitHub serves any commit of a fork by its hash, so a pinned hash alone could point at code that was never merged.
+- On Linux and macOS, the data folder is closed to other accounts before the vault is written there. It used to be closed just after the vault was opened.
+- When Gerfaut cannot take a copied secret off the clipboard after its minute, it says so: "Could not clear the clipboard. Copy something else over it." It used to give up without a word.
+- A file name suggested in a save dialog no longer carries the characters that reverse the order of what is shown, which could make a file read as `report.csv` and end in `.exe`.
+- Removing a wallet now also drops what the window held for it: its page, its cached balances and transactions, the window's list of transactions sent from the Broadcast page, the state of its syncs, and on Linux its notifications, which are closed. On Windows and macOS, notifications already in the system's list stay there until you clear them.
 
 ## [0.1.0] - 2026-10-21
 

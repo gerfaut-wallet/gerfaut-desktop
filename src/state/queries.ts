@@ -1,6 +1,6 @@
 // Server-state hooks. One place defines cache keys and invalidation.
 
-import type { FetchStatus } from "@tanstack/react-query";
+import type { FetchStatus, QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
   useQuery,
@@ -17,6 +17,7 @@ import type {
   PriceRange,
   SyncReport,
   WalletIconId,
+  WalletMeta,
 } from "../lib/ipc";
 import { errorMessage, failureMessage, ipc, isCommandError, isFalseProof } from "../lib/ipc";
 import { syncTicket } from "../lib/syncState";
@@ -497,11 +498,38 @@ export function useAddWallet() {
   });
 }
 
+/** What the window holds in memory for one wallet, none of it kept
+    once the wallet is removed: its cached reads, and the store's page,
+    transaction and sync state. The transactions sent on the network
+    are read again, as the vault drops the ones that touched it. */
+export function forgetWallet(client: QueryClient, id: string): void {
+  for (const key of [
+    keys.snapshot(id),
+    keys.utxos(id),
+    keys.policy(id),
+    keys.receive(id),
+    ["tx", id],
+    ["addresses", id],
+  ]) {
+    client.removeQueries({ queryKey: key });
+  }
+  client.setQueriesData<WalletMeta[]>({ queryKey: ["wallets"] }, (list) =>
+    list?.filter((wallet) => wallet.id !== id),
+  );
+  client.removeQueries({ queryKey: ["recent-broadcasts"] });
+  client.removeQueries({ queryKey: ["broadcast-status"] });
+  useUi.getState().forgetWallet(id);
+}
+
 export function useRemoveWallet() {
+  const client = useQueryClient();
   const invalidate = useInvalidateWallet();
   return useMutation({
     mutationFn: (id: string) => ipc.removeWallet(id),
-    onSuccess: () => invalidate(),
+    onSuccess: (_data, id) => {
+      forgetWallet(client, id);
+      invalidate();
+    },
   });
 }
 
