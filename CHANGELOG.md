@@ -71,6 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - When Gerfaut cannot take a copied secret off the clipboard after its minute, it says so: "Could not clear the clipboard. Copy something else over it." It used to give up without a word.
 - A file name suggested in a save dialog no longer carries the characters that reverse the order of what is shown, which could make a file read as `report.csv` and end in `.exe`.
 - Removing a wallet now also drops what the window held for it: its page, its cached balances and transactions, the window's list of transactions sent from the Broadcast page, the state of its syncs, and on Linux its notifications, which are closed. On Windows and macOS, notifications already in the system's list stay there until you clear them.
+- The built-in Tor client is arti 2.8.0, with its security fixes.
 
 ## [0.1.0] - 2026-10-21
 
