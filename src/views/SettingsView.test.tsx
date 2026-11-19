@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  BackendCheck,
   BackendConfig,
   PreferencesChange,
   ScannedBackend,
@@ -14,6 +15,7 @@ import { PRIVATE_KEY_NOT_A_SERVER } from "../lib/ipc";
 import { useBackendSave } from "../state/backendSave";
 import { useWallets } from "../state/queries";
 import { useUi } from "../state/store";
+import { coreCase } from "../test/core";
 import { PREFERENCES, PRICE_TABLE } from "../test/fixtures";
 import { BackendSection } from "./settings/BackendSection";
 import { SettingsView } from "./SettingsView";
@@ -384,6 +386,272 @@ describe("saving a server address", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Save backend" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+  });
+});
+
+describe("testing the backend once saved", () => {
+  /** The section's own commands, an address the core reads as given,
+      and a test answered when the test chooses. */
+  function mockCheckIpc(options: { stored?: () => Promise<void> } = {}) {
+    const checks: unknown[] = [];
+    let answer: (check: BackendCheck) => void = () => {};
+    let fail: (error: unknown) => void = () => {};
+    mockIPC((cmd, args) => {
+      if (cmd === "public_servers") return [];
+      if (cmd === "live_limits") return LIVE_LIMITS;
+      if (cmd === "inspect_certificate") return { host: "node.local:50002", status: "trusted" };
+      if (cmd === "parse_backend") return { kind: "electrum", url: "", host: "", port: null, tls: true, onion: false };
+      if (cmd === "check_backend") {
+        checks.push(args);
+        return new Promise<BackendCheck>((resolve, reject) => {
+          answer = resolve;
+          fail = reject;
+        });
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    return {
+      checks,
+      answer: (check: BackendCheck) => act(async () => answer(check)),
+      fail: (error: unknown) => act(async () => fail(error)),
+      stored: options.stored,
+    };
+  }
+
+  function renderStored(config: BackendConfig, onSave: () => Promise<void> = async () => {}) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <BackendSection
+          network="mainnet"
+          settings={{ ...SETTINGS, backends: { mainnet: config } }}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  const ELECTRUM: BackendConfig = { type: "custom_electrum", url: "ssl://node.local:50002" };
+  const save = () => screen.getByRole("button", { name: "Save backend" });
+  const status = () => screen.getByRole("status");
+
+  it("says it is testing, then what the server answered", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+    expect(core.checks).toEqual([{ network: "mainnet" }]);
+    // One test at a time: the button that would start another is busy.
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("button", { name: "Test again" })).not.toBeInTheDocument();
+
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(status()).toHaveTextContent("Connected to electrum.example.org:50002");
+    expect(status()).toHaveTextContent("Block 912 345 · Fulcrum 2.1.3 · 840 ms");
+    expect(save()).not.toHaveAttribute("aria-busy");
+    // The note the test replaced is gone for good.
+    expect(screen.queryByText(/certificate is unchecked/)).not.toBeInTheDocument();
+  });
+
+  it("warns that a test through Tor takes longer, and says it went through Tor", async () => {
+    const core = mockCheckIpc();
+    renderStored({
+      type: "custom_esplora",
+      url: "http://fixturefixturefixturefixturefixturefixturefixturefixture.onion/api",
+    });
+    const user = userEvent.setup();
+    await user.click(save());
+
+    await waitFor(() =>
+      expect(status()).toHaveTextContent(
+        "Testing the connection through Tor. This can take a minute or two.",
+      ),
+    );
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_esplora_over_tor"));
+    expect(status()).toHaveTextContent("Block 912 345 · through Tor · 14.2 s");
+  });
+
+  const failed = (fields: Partial<Extract<BackendCheck, { outcome: "failed" }>>): BackendCheck => ({
+    outcome: "failed",
+    host: "node.local:50002",
+    problem: "failed",
+    detail: "",
+    server_network: null,
+    tor: false,
+    ...fields,
+  });
+  const ESPLORA: BackendConfig = { type: "custom_esplora", url: "https://node.local/api" };
+
+  it.each<[string, BackendConfig, BackendCheck, string, string]>([
+    [
+      "a closed port",
+      ELECTRUM,
+      coreCase<BackendCheck>("BackendCheck", "refused"),
+      "Could not connect to electrum.example.org:50001",
+      "The server refused the connection. Check the port, and that the server is running.",
+    ],
+    [
+      "a server of another network",
+      ELECTRUM,
+      coreCase<BackendCheck>("BackendCheck", "another_network"),
+      "Could not connect to electrum.example.org:50002",
+      "This server follows Testnet 4, not Mainnet. Use a Mainnet server.",
+    ],
+    [
+      "TLS on an Electrum port without it",
+      ELECTRUM,
+      failed({ problem: "not_tls" }),
+      "Could not connect to node.local:50002",
+      "This port does not use TLS. Turn TLS off, or use the server's TLS port (often 50002).",
+    ],
+    [
+      "https on an Esplora server without it",
+      ESPLORA,
+      failed({ host: "node.local", problem: "not_tls" }),
+      "Could not connect to node.local",
+      "This address does not use HTTPS. Use http:// instead.",
+    ],
+    [
+      "an onion with no Tor to be had",
+      ELECTRUM,
+      failed({ host: "", problem: "tor", detail: "no Tor proxy answers at 127.0.0.1:9050", tor: true }),
+      "Could not connect",
+      "Tor is not available: no Tor proxy answers at 127.0.0.1:9050. Check Settings › Network › Tor, then test again.",
+    ],
+    [
+      "an onion service that does not answer",
+      ELECTRUM,
+      failed({ host: "abcdef.onion:50001", problem: "no_answer", tor: true }),
+      "Could not connect to abcdef.onion:50001",
+      "The onion service does not answer. Check the address and that your node is online, then test again.",
+    ],
+    [
+      "a certificate Esplora cannot accept",
+      ESPLORA,
+      failed({ host: "node.local", problem: "certificate" }),
+      "Could not connect to node.local",
+      "No public authority vouches for this server's certificate. Use one that a public authority signed, or reach the server through Tor.",
+    ],
+  ])("says what to do about %s", async (_, config, check, title, advice) => {
+    const core = mockCheckIpc();
+    renderStored(config);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(check);
+
+    expect(status()).toHaveTextContent(title);
+    expect(status()).toHaveTextContent(advice);
+    expect(screen.getByRole("button", { name: "Test again" })).toBeInTheDocument();
+  });
+
+  /** A backend that does not work costs no funds and tells no one
+      anything: amber, the colour of what is worth reading, not red. */
+  it("reads a failure in amber, never in red", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "refused"));
+    const notice = within(status()).getByText(/The server refused the connection/).closest("div.border")!;
+    expect(notice.className).toContain("text-pending");
+    expect(notice.className).not.toContain("text-alert");
+  });
+
+  it("says a test the core could not run failed, in its words", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.fail({ kind: "vault", message: "vault i/o error: unreadable settings" });
+
+    expect(status()).toHaveTextContent("Could not connect");
+    expect(status()).toHaveTextContent("The test failed: vault i/o error: unreadable settings");
+  });
+
+  it("tests the stored backend again on request", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "refused"));
+
+    await user.click(screen.getByRole("button", { name: "Test again" }));
+    expect(core.checks).toEqual([{ network: "mainnet" }, { network: "mainnet" }]);
+    expect(status()).toHaveTextContent("Testing the connection…");
+    expect(status()).not.toHaveTextContent("refused the connection");
+    // The keyboard stays on the form while Test again is away.
+    expect(save()).toHaveFocus();
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    await user.click(save());
+    expect(core.checks).toHaveLength(2);
+
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(status()).toHaveTextContent("Connected to electrum.example.org:50002");
+  });
+
+  it("takes the result back once the form changes", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "refused"));
+    expect(status()).toHaveTextContent("refused the connection");
+
+    await user.type(field("Port"), "1");
+    expect(status()).toHaveTextContent("");
+    expect(screen.queryByRole("button", { name: "Test again" })).not.toBeInTheDocument();
+  });
+
+  it("drops the answer of a test once the form changed under it", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+
+    await user.type(field("Port"), "1");
+    // Still one test at a time: the one under way keeps the button.
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(status()).toHaveTextContent("");
+    expect(save()).not.toHaveAttribute("aria-busy");
+  });
+
+  it("tests nothing the vault would not store", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM, () => Promise.reject({ kind: "vault", message: "vault i/o error: disk full" }));
+    const user = userEvent.setup();
+    await user.click(save());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(core.checks).toEqual([]);
+    expect(status()).toHaveTextContent("");
+  });
+
+  it("keeps the result of each network to its own form", async () => {
+    const core = mockCheckIpc();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const on = (network: "mainnet" | "signet") => (
+      <QueryClientProvider client={client}>
+        <BackendSection
+          network={network}
+          settings={{ ...SETTINGS, backends: { mainnet: ELECTRUM, signet: ELECTRUM } }}
+          onSave={async () => {}}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(on("mainnet"));
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "refused"));
+
+    rerender(on("signet"));
+    expect(status()).toHaveTextContent("");
+    expect(save()).not.toHaveAttribute("aria-busy");
+    rerender(on("mainnet"));
+    expect(status()).toHaveTextContent("refused the connection");
   });
 });
 

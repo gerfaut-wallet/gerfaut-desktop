@@ -1,5 +1,6 @@
-import { ScanLine, Server } from "lucide-react";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { CircleCheck, LoaderCircle, ScanLine, Server } from "lucide-react";
+import { clsx } from "clsx";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
@@ -9,13 +10,16 @@ import { Select } from "../../components/Select";
 import { OnionIcon } from "../../components/icons/OnionIcon";
 import { NETWORK_LABEL, groupThousands } from "../../lib/format";
 import { PRIVATE_KEY_NOT_A_SERVER, ipc, isCommandError, materialRefusal } from "../../lib/ipc";
-import type { BackendConfig, Network, Settings } from "../../lib/ipc";
+import type { BackendCheck, BackendConfig, Network, PublicServer, Settings } from "../../lib/ipc";
 import {
   clearBackendRefusal,
+  clearBackendTest,
   refuseBackend,
+  testBackend,
   useBackendSave,
   viewBackendForm,
 } from "../../state/backendSave";
+import type { BackendTest, TestedBackend } from "../../state/backendSave";
 import {
   useInspectCertificate,
   usePublicServers,
@@ -27,12 +31,6 @@ import { CertificateDialog, SHELL_Z } from "./CertificatesSection";
 import { FieldLabel, SectionCard, Toggle } from "./primitives";
 
 /** The chains a workspace can watch, each with a word on what it is. */
-/** Said once a backend is saved whose server did not answer. Nothing
-    asks about its certificate later: a sync it refuses fails, and Save
-    backend is where it is accepted. */
-const UNCHECKED_NOTE =
-  "Saved. The server did not answer, so its certificate is unchecked. If it signs its own, syncs fail until you press Save backend again and accept it.";
-
 export const NETWORKS: { value: Network; label: string; hint: string }[] = [
   { value: "mainnet", label: NETWORK_LABEL.mainnet, hint: "The Bitcoin network" },
   { value: "signet", label: NETWORK_LABEL.signet, hint: "Test network, reliable blocks" },
@@ -131,7 +129,6 @@ export function BackendSection({
   // without it would turn it off each time the address is saved.
   const [ownNode, setOwnNode] = useState(isOwnNode(seed));
   const inspect = useInspectCertificate();
-  const { showToast } = useUi();
   const [scanOpen, setScanOpen] = useState(false);
   // Why the core refused the last code read, in its own words.
   const [scanError, setScanError] = useState<string | null>(null);
@@ -142,9 +139,19 @@ export function BackendSection({
   /** Says why `config` was not stored for this network. */
   const refuse = (config: BackendConfig, message: string) =>
     refuseBackend(network, config, message);
-  /** Takes this network's refusal back: the form no longer holds what
-      it was about. Another network's is left alone. */
-  const clearRefusal = () => clearBackendRefusal(network);
+  /** The test of this network's stored backend, under way or done. */
+  const test = useBackendSave((state) => state.tests[network]);
+  const testing = test?.state === "testing";
+  /** Where the focus goes when Test again leaves for the wait: the
+      button that stays, busy, rather than nowhere. */
+  const saveButton = useRef<HTMLButtonElement>(null);
+  /** Takes this network's refusal and test result back: the form no
+      longer holds what they were about. Another network's are left
+      alone. */
+  const clearRefusal = () => {
+    clearBackendRefusal(network);
+    clearBackendTest(network);
+  };
   // The last code read was a Tor hidden service: a fact about the
   // address the fields now hold, gone the moment one of them is edited.
   const [onion, setOnion] = useState(false);
@@ -255,20 +262,26 @@ export function BackendSection({
   /** Stores the setting, and says in the core's words why not when it
       refuses: the address and nothing else is at fault then, so the
       line sits under the button that sent it. */
-  const store = async (config: BackendConfig, note?: string) => {
+  const store = async (config: BackendConfig) => {
     try {
       await onSave(config);
-      if (note) showToast(note);
     } catch (error) {
       refuse(config, materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER));
+      return;
     }
+    // Stored: whether it answers is the test's to say, wherever the
+    // user is by then.
+    void testBackend(network, testedBackend(config, servers.data));
   };
 
   // Every step past the first await may land after the user left the
   // page: what it has to say goes through the store, never through the
   // state of this form, which would be gone with it.
   const save = async () => {
-    if (useBackendSave.getState().saving) return;
+    // Read from the store, not this render: a test started a moment ago
+    // holds the button before React draws it busy.
+    const now = useBackendSave.getState();
+    if (now.saving || now.tests[network]?.state === "testing") return;
     clearRefusal();
     const config = draft();
     // A name with one colon is no IPv6 address: its port went into the
@@ -318,7 +331,7 @@ export function BackendSection({
         return;
       }
       under(false);
-      await store(config, report?.status === "unreachable" ? UNCHECKED_NOTE : undefined);
+      await store(config);
     } finally {
       useBackendSave.setState({ saving: null });
     }
@@ -538,10 +551,11 @@ export function BackendSection({
         )}
         <div className="mt-4">
           <Button
+            ref={saveButton}
             variant="primary"
             onClick={() => void save()}
             disabled={!valid}
-            busy={saving !== null}
+            busy={saving !== null || testing}
           >
             {saving?.checking ? "Checking the certificate…" : "Save backend"}
           </Button>
@@ -550,6 +564,15 @@ export function BackendSection({
               {saveError}
             </p>
           )}
+          <BackendTestStatus
+            network={network}
+            test={test}
+            onTestAgain={() => {
+              saveButton.current?.focus();
+              const stored = settings.backends[network] ?? { type: "public_esplora" };
+              void testBackend(network, testedBackend(stored, servers.data));
+            }}
+          />
         </div>
         <ScanQrModal
           caption="Point the camera at the QR code your node prints beside its Electrum or Esplora app."
@@ -603,6 +626,8 @@ export function CertificateAsk() {
         // Closes this question only, never one asked since.
         if (useBackendSave.getState().ask === ask) useBackendSave.setState({ ask: null });
         showToast("Setting saved");
+        // Only an Electrum server has a certificate to accept.
+        void testBackend(network, testedBackend({ type: "custom_electrum", url }));
       }, setFailure)
       .finally(() => {
         setSending(false);
@@ -676,6 +701,193 @@ export function BackendRefusalNotice({ activeNetwork }: { activeNetwork: Network
         </div>
       </div>
     </Modal>
+  );
+}
+
+// --- the connection test -------------------------------------------------
+
+/** What a test of `config` is about, for its words: the protocol of the
+    server it reaches, and whether that is a Tor hidden service. The
+    rotation over public servers is Esplora's. */
+export function testedBackend(config: BackendConfig, servers?: PublicServer[]): TestedBackend {
+  const url =
+    config.type === "public_esplora"
+      ? (servers?.find((server) => server.id === config.server)?.url ?? "")
+      : config.url;
+  const protocol =
+    config.type === "custom_electrum" ||
+    (config.type === "public_esplora" &&
+      servers?.find((server) => server.id === config.server)?.protocol === "electrum")
+      ? "electrum"
+      : "esplora";
+  const host =
+    protocol === "electrum"
+      ? parseElectrumUrl(url).host
+      : (() => {
+          try {
+            return new URL(url).hostname;
+          } catch {
+            return "";
+          }
+        })();
+  return { protocol, onion: /\.onion\.?$/i.test(host) };
+}
+
+/** A sentence of the core ends without its full stop; one is put after
+    it before another sentence follows. */
+function sentence(detail: string): string {
+  const text = detail.trim();
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** What a failed test says the person can do, in the words of the
+    protocol tested: the same for the desktop and the phone. */
+export function failureWords(
+  check: Extract<BackendCheck, { outcome: "failed" }>,
+  protocol: TestedBackend["protocol"],
+  network: Network,
+): string {
+  const electrum = protocol === "electrum";
+  const ours = NETWORK_LABEL[network];
+  switch (check.problem) {
+    case "host_not_found":
+      return "This name does not resolve. Check the spelling of the host.";
+    case "refused":
+      return "The server refused the connection. Check the port, and that the server is running.";
+    case "no_answer":
+      return check.tor
+        ? "The onion service does not answer. Check the address and that your node is online, then test again."
+        : "The server does not answer. Check the address, and that this device can reach it: same network, VPN or firewall.";
+    case "tor":
+      return `Tor is not available: ${sentence(check.detail)} Check Settings › Network › Tor, then test again.`;
+    case "not_tls":
+      return electrum
+        ? "This port does not use TLS. Turn TLS off, or use the server's TLS port (often 50002)."
+        : "This address does not use HTTPS. Use http:// instead.";
+    case "needs_tls":
+      return electrum
+        ? "This port expects TLS. Turn TLS on."
+        : "This address expects HTTPS. Use https:// instead.";
+    case "certificate":
+      return electrum
+        ? "The server's certificate is not accepted. Press Save backend to review it."
+        : "No public authority vouches for this server's certificate. Use one that a public authority signed, or reach the server through Tor.";
+    case "not_electrum":
+      return "Something answers on this port, but not an Electrum server. Check the port: Electrum often uses 50001, or 50002 with TLS.";
+    case "not_esplora":
+      return "Something answers at this address, but not an Esplora API. Check the URL, path included: it often ends in /api.";
+    case "another_network":
+      return check.server_network
+        ? `This server follows ${NETWORK_LABEL[check.server_network]}, not ${ours}. Use a ${ours} server.`
+        : `This server follows another network than ${ours}.`;
+    case "bad_chain":
+      return "The server's chain does not hold up. Use another server.";
+    case "server_refused":
+      return `The server refused the request: ${check.detail}`;
+    case "failed":
+      return `The test failed: ${check.detail}`;
+  }
+}
+
+/** The line under "Connected to …": what the server answered, the parts
+    it did not give left out. */
+export function reachedLine(check: Extract<BackendCheck, { outcome: "reached" }>): string {
+  return [
+    `Block ${groupThousands(String(check.height))}`,
+    check.software,
+    check.tor ? "through Tor" : null,
+    check.millis < 1000 ? `${check.millis} ms` : `${(check.millis / 1000).toFixed(1)} s`,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+}
+
+/** The host as an identifier, the way the screens print one. */
+function Host({ name }: { name: string }) {
+  return <span className="selectable break-all font-data text-[13px]">{name}</span>;
+}
+
+/** Under Save backend, what the test of the stored backend found: the
+    wait, the block the server is at, or what stands in the way and what
+    to do. A setting that does not work loses no funds and tells no one
+    anything, so a failure reads in the amber of things worth reading,
+    never in red. Always in the tree, so a screen reader hears it
+    change. */
+function BackendTestStatus({
+  network,
+  test,
+  onTestAgain,
+}: {
+  network: Network;
+  test: BackendTest | undefined;
+  onTestAgain: () => void;
+}) {
+  return (
+    <div role="status" aria-live="polite" className={clsx(!test && "sr-only")}>
+      {test && <TestOutcome network={network} test={test} onTestAgain={onTestAgain} />}
+    </div>
+  );
+}
+
+function TestOutcome({
+  network,
+  test,
+  onTestAgain,
+}: {
+  network: Network;
+  test: BackendTest;
+  onTestAgain: () => void;
+}) {
+  if (test.state === "testing") {
+    return (
+      <p className="mt-3 flex items-center gap-2 font-ui text-sm text-muted">
+        <LoaderCircle
+          size={16}
+          strokeWidth={1.5}
+          aria-hidden
+          className="shrink-0 motion-safe:animate-spin"
+        />
+        {test.onion
+          ? "Testing the connection through Tor. This can take a minute or two."
+          : "Testing the connection…"}
+      </p>
+    );
+  }
+  const { check } = test;
+  const again = (onTint: boolean) => (
+    <Button variant="secondary" size="sm" onTint={onTint} onClick={onTestAgain}>
+      Test again
+    </Button>
+  );
+  if (check.outcome === "reached") {
+    return (
+      <div className="mt-3 flex max-w-xl items-center gap-3">
+        <span className="flex h-5 shrink-0 items-center self-start">
+          <CircleCheck size={16} strokeWidth={1.75} aria-hidden className="text-confirmed" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-ui text-sm font-medium leading-5 text-text">
+            Connected to <Host name={check.host} />
+          </p>
+          <p className="mt-0.5 font-ui text-xs text-muted tabular">{reachedLine(check)}</p>
+        </div>
+        <div className="shrink-0">{again(false)}</div>
+      </div>
+    );
+  }
+  return (
+    <Notice tone="info" className="mt-3 max-w-xl" action={again(true)}>
+      <p className="font-medium">
+        {check.host ? (
+          <>
+            Could not connect to <Host name={check.host} />
+          </>
+        ) : (
+          "Could not connect"
+        )}
+      </p>
+      <p className="mt-0.5 text-pretty">{failureWords(check, test.protocol, network)}</p>
+    </Notice>
   );
 }
 

@@ -2806,8 +2806,11 @@ describe("electrum certificates", () => {
     );
   });
 
-  it("saves a backend whose server did not answer, and says what its certificate costs", async () => {
+  // A node still off is saved all the same, and the test says why it
+  // does not answer: no note about a certificate left unchecked.
+  it("saves a backend whose server did not answer, then says so", async () => {
     const saved: unknown[] = [];
+    const checked: unknown[] = [];
     walletIpc({
       inspect_certificate: () => ({
         host: "node.example.org:50002",
@@ -2818,6 +2821,17 @@ describe("electrum certificates", () => {
         saved.push(args.config);
         return undefined;
       },
+      check_backend: (args) => {
+        checked.push(args.network);
+        return {
+          outcome: "failed",
+          host: "node.example.org:50002",
+          problem: "no_answer",
+          detail: "timed out",
+          server_network: null,
+          tor: false,
+        };
+      },
     });
     renderApp();
     const user = userEvent.setup();
@@ -2826,16 +2840,72 @@ describe("electrum certificates", () => {
 
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByText("Setting saved")).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "Saved. The server did not answer, so its certificate is unchecked. If it signs its own, syncs fail until you press Save backend again and accept it.",
+        "The server does not answer. Check the address, and that this device can reach it: same network, VPN or firewall.",
       ),
+    ).toBeInTheDocument();
+    expect(checked).toEqual(["signet"]);
+    expect(screen.queryByText(/certificate is unchecked/)).not.toBeInTheDocument();
+  });
+
+  it("tests the backend once its certificate is accepted", async () => {
+    const checked: unknown[] = [];
+    walletIpc({
+      inspect_certificate: () => UNKNOWN,
+      set_backend_trusting: () => undefined,
+      check_backend: (args) => {
+        checked.push(args.network);
+        return coreCase("BackendCheck", "reached_electrum");
+      },
+    });
+    renderApp();
+    const user = userEvent.setup();
+    await fillElectrumForm(user);
+    await user.click(screen.getByRole("button", { name: "Save backend" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Accept and save" }));
+
+    expect(await screen.findByText(/Connected to/)).toHaveTextContent(
+      "Connected to electrum.example.org:50002",
+    );
+    expect(checked).toEqual(["signet"]);
+  });
+
+  // An onion test can take two minutes: its answer must not be lost
+  // because the user went to look at a wallet meanwhile.
+  it("keeps what the test found once the user left the page and came back", async () => {
+    let answer: (check: unknown) => void = () => {};
+    walletIpc({
+      inspect_certificate: () => ({ host: "node.example.org:50002", status: "trusted" }),
+      set_backend: () => undefined,
+      check_backend: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderApp();
+    const user = userEvent.setup();
+    await fillElectrumForm(user);
+    await user.click(screen.getByRole("button", { name: "Save backend" }));
+    expect(await screen.findByText("Testing the connection…")).toBeInTheDocument();
+
+    await user.click(sidebar().getByRole("button", { name: "Overview" }));
+    await screen.findByText("Bitcoin price");
+    await act(async () => answer(coreCase("BackendCheck", "another_network")));
+    await openSettings(user, "Network");
+
+    expect(
+      await screen.findByText("This server follows Testnet 4, not Signet. Use a Signet server."),
     ).toBeInTheDocument();
   });
 
   it("keeps a refused certificate out of the vault when the dialog is cancelled", async () => {
     const saved: unknown[] = [];
+    const checked: unknown[] = [];
     walletIpc({
+      check_backend: (args) => void checked.push(args),
       inspect_certificate: () => ({
         host: "node.example.org:50002",
         status: "unknown",
@@ -2858,6 +2928,9 @@ describe("electrum certificates", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(saved).toHaveLength(0);
+    // Nothing stored, nothing to test.
+    expect(checked).toEqual([]);
+    expect(screen.queryByText(/Testing the connection/)).not.toBeInTheDocument();
   });
 
   it("refuses a certificate that changed, and takes two deliberate clicks to accept it", async () => {
@@ -3212,6 +3285,11 @@ describe("electrum certificates", () => {
         trust_certificate: () => void calls.push("trust_certificate"),
         forget_certificate: () => void calls.push("forget_certificate"),
         set_backend: () => void calls.push("set_backend"),
+        // A read, but one that follows only a write that went through.
+        check_backend: () => {
+          calls.push("check_backend");
+          return coreCase("BackendCheck", "reached_electrum");
+        },
       },
     };
   }
@@ -3280,7 +3358,7 @@ describe("electrum certificates", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(vault.certs).toEqual({ "node.example.org:50002": FINGERPRINT.toUpperCase() });
     expect(vault.backend()).toMatchObject({ type: "custom_electrum", url: "ssl://node.example.org:50002" });
-    expect(vault.calls).toEqual(["set_backend_trusting"]);
+    await waitFor(() => expect(vault.calls).toEqual(["set_backend_trusting", "check_backend"]));
   });
 
   it("keeps the certificate dialog open and says why when the backend is not stored", async () => {
