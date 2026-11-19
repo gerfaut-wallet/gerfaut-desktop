@@ -796,7 +796,7 @@ export function reachedLine(check: Extract<BackendCheck, { outcome: "reached" }>
     `Block ${groupThousands(String(check.height))}`,
     check.software,
     check.tor ? "through Tor" : null,
-    `${(check.millis / 1000).toFixed(1)} s`,
+    check.millis < 1000 ? `${check.millis} ms` : `${(check.millis / 1000).toFixed(1)} s`,
   ]
     .filter((part): part is string => Boolean(part))
     .join(" · ");
@@ -848,7 +848,7 @@ function TestOutcome({
           className="shrink-0 motion-safe:animate-spin"
         />
         {test.onion
-          ? "Testing the connection through Tor. This can take a minute."
+          ? "Testing the connection through Tor. This can take a minute or two."
           : "Testing the connection…"}
       </p>
     );

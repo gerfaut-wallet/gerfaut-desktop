@@ -449,7 +449,7 @@ describe("testing the backend once saved", () => {
 
     await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
     expect(status()).toHaveTextContent("Connected to electrum.example.org:50002");
-    expect(status()).toHaveTextContent("Block 912 345 · Fulcrum 2.1.3 · 0.8 s");
+    expect(status()).toHaveTextContent("Block 912 345 · Fulcrum 2.1.3 · 840 ms");
     expect(save()).not.toHaveAttribute("aria-busy");
     // The note the test replaced is gone for good.
     expect(screen.queryByText(/certificate is unchecked/)).not.toBeInTheDocument();
@@ -466,7 +466,7 @@ describe("testing the backend once saved", () => {
 
     await waitFor(() =>
       expect(status()).toHaveTextContent(
-        "Testing the connection through Tor. This can take a minute.",
+        "Testing the connection through Tor. This can take a minute or two.",
       ),
     );
     await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_esplora_over_tor"));
