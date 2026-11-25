@@ -11,7 +11,7 @@
 set -euo pipefail
 rev="${1:?usage: $0 <revision>}"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a full commit hash: $rev"; exit 1; }
-status=$(gh api "repos/gerfaut-wallet/gerfaut-core/compare/$rev...main" --jq .status)
+status=$(gh api "repos/gerfaut-dev/gerfaut-core/compare/$rev...main" --jq .status)
 case "$status" in
   identical | ahead) echo "$rev is on gerfaut-core's main ($status)" ;;
   *)

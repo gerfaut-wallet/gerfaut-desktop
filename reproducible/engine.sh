@@ -24,7 +24,7 @@ apt_image() {
     local target="$1" repo="$2" commit="$3" ref
     ref="$(git -C "$repo" show "$commit:reproducible/Dockerfile" \
         | awk -v stage="apt-$target" '$1 == "FROM" && $3 == "AS" && $4 == stage { print $2 }')"
-    [[ "$ref" =~ ^ghcr[.]io/gerfaut-wallet/gerfaut-desktop-apt@sha256:[0-9a-f]{64}$ ]] || {
+    [[ "$ref" =~ ^ghcr[.]io/gerfaut-dev/gerfaut-desktop-apt@sha256:[0-9a-f]{64}$ ]] || {
         echo "reproducible/Dockerfile at $commit pins no single image for apt-$target: $ref" >&2
         return 1
     }

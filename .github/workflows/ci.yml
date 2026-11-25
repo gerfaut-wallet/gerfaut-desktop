@@ -89,7 +89,7 @@ jobs:
       # Only its reference JSON is read here: nothing of it runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: gerfaut-wallet/gerfaut-core
+          repository: gerfaut-dev/gerfaut-core
           ref: ${{ steps.core.outputs.rev }}
           path: gerfaut-core
           persist-credentials: false
@@ -138,7 +138,7 @@ jobs:
       # build scripts and proc macros in the steps below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: gerfaut-wallet/gerfaut-core
+          repository: gerfaut-dev/gerfaut-core
           ref: ${{ steps.core.outputs.rev }}
           path: gerfaut-core
           persist-credentials: false
