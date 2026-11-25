@@ -157,3 +157,4 @@ jobs:
           name: macos-reference
           if-no-files-found: warn
           path: reference/
+          retention-days: 7

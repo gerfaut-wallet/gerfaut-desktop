@@ -150,3 +150,4 @@ jobs:
           name: build-${{ inputs.target }}
           if-no-files-found: warn
           path: out/
+          retention-days: 3

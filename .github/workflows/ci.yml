@@ -17,6 +17,12 @@ on:
 permissions:
   contents: read
 
+# A pull request pushed again stops its previous run, which nobody will
+# merge; runs on main and manual runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Whether the Rust job has anything to check. On a pull request whose
   # files are all documentation or frontend, listed below, it is skipped,
@@ -26,6 +32,7 @@ jobs:
   # this job fails or is cancelled, it still runs.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.paths.outputs.code }}
     steps:
@@ -61,6 +68,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,6 +114,7 @@ jobs:
     # The image the release builds on, so a failure here is a failure the
     # release would have hit too.
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     steps:
@@ -188,6 +197,7 @@ jobs:
   # the runner image.
   signing-checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
