@@ -19,12 +19,14 @@ hostpath() {
 }
 
 # apt_image <target> <repository> <commit>: the image of Ubuntu packages
-# the Dockerfile of that commit starts the target from, by digest.
+# the Dockerfile of that commit starts the target from, by digest. The
+# image is published under gerfaut-wallet, or under gerfaut-dev, where the
+# images of earlier commits were published: no other owner.
 apt_image() {
     local target="$1" repo="$2" commit="$3" ref
     ref="$(git -C "$repo" show "$commit:reproducible/Dockerfile" \
         | awk -v stage="apt-$target" '$1 == "FROM" && $3 == "AS" && $4 == stage { print $2 }')"
-    [[ "$ref" =~ ^ghcr[.]io/gerfaut-dev/gerfaut-desktop-apt@sha256:[0-9a-f]{64}$ ]] || {
+    [[ "$ref" =~ ^ghcr[.]io/(gerfaut-wallet|gerfaut-dev)/gerfaut-desktop-apt@sha256:[0-9a-f]{64}$ ]] || {
         echo "reproducible/Dockerfile at $commit pins no single image for apt-$target: $ref" >&2
         return 1
     }

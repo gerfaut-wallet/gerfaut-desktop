@@ -97,7 +97,7 @@ pinned="$(git -C "$repo" show "$commit:.github/gerfaut-core.rev" | tr -d ' \t\r\
 }
 [ -d "$core/.git" ] || [ -f "$core/.git" ] || {
     echo "not a gerfaut-core checkout: $core" >&2
-    echo "clone https://github.com/gerfaut-dev/gerfaut-core next to this repository" >&2
+    echo "clone https://github.com/gerfaut-wallet/gerfaut-core next to this repository" >&2
     exit 1
 }
 if [ "$any_core" -eq 1 ]; then
