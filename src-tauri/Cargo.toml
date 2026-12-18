@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2024"
 rust-version = "1.92"
 description = "Gerfaut for Linux, macOS, and Windows, a Bitcoin watch-only wallet"
-repository = "https://github.com/gerfaut-dev/gerfaut-desktop"
+repository = "https://github.com/gerfaut-wallet/gerfaut-desktop"
 license = "AGPL-3.0-only"
 publish = false
 

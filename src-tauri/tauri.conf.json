@@ -28,7 +28,7 @@
     "targets": "all",
     "category": "Finance",
     "copyright": "Copyright (C) 2026 Loïc Morel",
-    "homepage": "https://github.com/gerfaut-dev/gerfaut-desktop",
+    "homepage": "https://github.com/gerfaut-wallet/gerfaut-desktop",
     "shortDescription": "Bitcoin watch-only wallet",
     "longDescription": "Gerfaut watches Bitcoin descriptors and shows their balances, transactions and UTXOs. It holds no private keys, handles no seed, and signs nothing.",
     "linux": {
