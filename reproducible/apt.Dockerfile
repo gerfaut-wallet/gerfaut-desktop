@@ -1,7 +1,8 @@
 # Everything the release build takes from the Ubuntu archive, one image
 # per target. The Apt image workflow (.github/workflows/apt-image.yml)
 # builds them from this file and pushes them to
-# ghcr.io/gerfaut-dev/gerfaut-desktop-apt; reproducible/Dockerfile
+# ghcr.io/<owner>/gerfaut-desktop-apt, under the owner of the repository
+# it runs in; reproducible/Dockerfile
 # starts from them by digest. A release build then never talks to the
 # archive, whose snapshot service can take half an hour to answer, or not
 # answer at all, on the day of a tag.

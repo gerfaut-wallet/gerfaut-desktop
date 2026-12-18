@@ -1,6 +1,7 @@
 # Builds the images that hold everything the release build takes from
 # the Ubuntu archive, one per target, from reproducible/apt.Dockerfile,
-# and pushes them to ghcr.io/gerfaut-dev/gerfaut-desktop-apt. The
+# and pushes them to ghcr.io/<owner>/gerfaut-desktop-apt, under the
+# owner of this repository. The
 # summary of the run gives their digests, as the lines to paste into
 # reproducible/Dockerfile.
 #
@@ -28,7 +29,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/gerfaut-dev/gerfaut-desktop-apt
+      IMAGE: ghcr.io/${{ github.repository_owner }}/gerfaut-desktop-apt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
