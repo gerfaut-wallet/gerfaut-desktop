@@ -25,8 +25,9 @@ use crate::{CommandError, CommandResult};
 /// The download page of the site: the update notice and Settings ›
 /// About send there.
 const RELEASES: &str = "https://gerfaut-wallet.com/download";
-/// The issues of this repository, behind "Report a problem".
-const ISSUES: &str = "https://github.com/gerfaut-dev/gerfaut-desktop/issues";
+/// Where a problem with the desktop app is reported, behind "Report a
+/// problem": the site sends it on to the issues of this repository.
+const ISSUES: &str = "https://gerfaut-wallet.com/issues/desktop";
 /// The privacy policy on the site, behind its button in Settings › About.
 const PRIVACY: &str = "https://gerfaut-wallet.com/privacy";
 /// A transaction on the explorer, by network: one of these, then its
@@ -272,9 +273,23 @@ mod tests {
             "https://gerfaut-wallet.com/download?evil",
             "https://gerfaut-wallet.com/download#evil",
             "http://gerfaut-wallet.com/download",
+            "https://github.com/gerfaut-dev/gerfaut-desktop/issues",
             "https://github.com/gerfaut-dev/gerfaut-desktop/issues/new",
             "https://github.com/gerfaut-dev/gerfaut-desktop/issues?q=evil",
+            "https://github.com/gerfaut-wallet/gerfaut-desktop/issues",
             "https://github.com/someone/else/issues",
+            "https://gerfaut-wallet.com/issues",
+            "https://gerfaut-wallet.com/issues/",
+            "https://gerfaut-wallet.com/issues/android",
+            "https://gerfaut-wallet.com/issues/desktop/",
+            "https://gerfaut-wallet.com/issues/desktop/evil",
+            "https://gerfaut-wallet.com/issues/desktop?evil",
+            "https://gerfaut-wallet.com/issues/desktop#evil",
+            "https://gerfaut-wallet.com/issues/desktop/../../evil",
+            "https://gerfaut-wallet.com/issues/Desktop",
+            "http://gerfaut-wallet.com/issues/desktop",
+            "https://gerfaut-wallet.com.evil.example/issues/desktop",
+            "https://gerfaut-wallet.com@evil.example/issues/desktop",
             "https://gerfaut-wallet.com/",
             "https://gerfaut-wallet.com/privacy/evil",
             "https://gerfaut-wallet.com/privacy?evil",

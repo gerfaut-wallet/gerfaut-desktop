@@ -24,9 +24,9 @@ export const APP_VERSION = "0.1.1";
     1.0.0. */
 export const BETA = APP_VERSION.startsWith("0.");
 
-/** Where a problem is reported: the issues of this repository, the one
-    other address the About card opens. */
-export const ISSUES_URL = "https://github.com/gerfaut-dev/gerfaut-desktop/issues";
+/** Where a problem is reported: the site sends it on to the issues of
+    this repository. An installed app keeps this address. */
+export const ISSUES_URL = "https://gerfaut-wallet.com/issues/desktop";
 
 /** What Gerfaut sends and to whom, on the site. */
 export const PRIVACY_URL = "https://gerfaut-wallet.com/privacy";
