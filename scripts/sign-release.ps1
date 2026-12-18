@@ -16,7 +16,7 @@
 
 param([Parameter(Mandatory)][string]$Tag)
 $ErrorActionPreference = "Stop"
-$repo = "gerfaut-dev/gerfaut-desktop"
+$repo = "gerfaut-wallet/gerfaut-desktop"
 . (Join-Path $PSScriptRoot "release-checks.ps1")
 
 if ($Tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "not a release tag: $Tag" }
