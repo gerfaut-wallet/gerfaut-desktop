@@ -22,6 +22,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DropLine, useDragReorder } from "../components/DragReorder";
+import { FullNameTooltip } from "../components/FullNameTooltip";
 import { SyncGlyph } from "../components/SyncIndicator";
 import { MASKED, NETWORK_LABEL, UNKNOWN, formatAmount, relativeTime } from "../lib/format";
 import type { Network, SyncStamp, WalletMeta } from "../lib/ipc";
@@ -33,28 +34,31 @@ import type { CanvasView } from "../state/store";
 import { useUi } from "../state/store";
 import { useWalletOrder } from "../state/walletOrder";
 import { useWalletSyncOf } from "../state/walletSync";
+import { useExit } from "../lib/motion";
+import { SpinIcon } from "../components/SpinIcon";
 import mark from "../assets/gerfaut-mark-accent-dark.svg";
+import { AllWallets, TorRow } from "./SidebarStatus";
 
 /** The wallet pages of the sidebar: one word, one icon, every wallet. */
 const PAGES: { view: CanvasView; label: string; icon: ReactNode }[] = [
-  { view: "home", label: "Overview", icon: <House size={18} strokeWidth={1.5} aria-hidden /> },
+  { view: "home", label: "Overview", icon: <House size={20} strokeWidth={1.5} aria-hidden /> },
   {
     view: "transactions",
     label: "Transactions",
-    icon: <ArrowLeftRight size={18} strokeWidth={1.5} aria-hidden />,
+    icon: <ArrowLeftRight size={20} strokeWidth={1.5} aria-hidden />,
   },
-  { view: "utxos", label: "UTXOs", icon: <Coins size={18} strokeWidth={1.5} aria-hidden /> },
-  { view: "policy", label: "Policy", icon: <Route size={18} strokeWidth={1.5} aria-hidden /> },
-  { view: "receive", label: "Receive", icon: <QrCode size={18} strokeWidth={1.5} aria-hidden /> },
+  { view: "utxos", label: "UTXOs", icon: <Coins size={20} strokeWidth={1.5} aria-hidden /> },
+  { view: "policy", label: "Policy", icon: <Route size={20} strokeWidth={1.5} aria-hidden /> },
+  { view: "receive", label: "Receive", icon: <QrCode size={20} strokeWidth={1.5} aria-hidden /> },
   {
     view: "broadcast",
     label: "Broadcast",
-    icon: <Radio size={18} strokeWidth={1.5} aria-hidden />,
+    icon: <Radio size={20} strokeWidth={1.5} aria-hidden />,
   },
   {
     view: "export",
     label: "Export",
-    icon: <FileDown size={18} strokeWidth={1.5} aria-hidden />,
+    icon: <FileDown size={20} strokeWidth={1.5} aria-hidden />,
   },
 ];
 
@@ -114,12 +118,12 @@ export function Sidebar({
       aria-expanded={!collapsed}
       title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-sunken/60 hover:text-text"
+      className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-sunken/60 hover:text-text"
     >
       {collapsed ? (
-        <PanelLeftOpen size={17} strokeWidth={1.5} aria-hidden />
+        <PanelLeftOpen size={20} strokeWidth={1.5} aria-hidden />
       ) : (
-        <PanelLeftClose size={17} strokeWidth={1.5} aria-hidden />
+        <PanelLeftClose size={20} strokeWidth={1.5} aria-hidden />
       )}
     </button>
   );
@@ -129,7 +133,7 @@ export function Sidebar({
       aria-label="Navigation"
       className={clsx(
         "shell-rail flex h-full shrink-0 flex-col text-text",
-        "motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out",
+        "motion-safe:transition-[width] motion-safe:duration-base",
         collapsed ? "w-16" : "w-[248px]",
       )}
     >
@@ -174,6 +178,7 @@ export function Sidebar({
 
       <div className="flex-1" />
 
+      {!collapsed && <AllWallets network={network} walletCount={wallets.length} />}
       {network !== "mainnet" && (
         <div className={clsx("flex pb-2", collapsed ? "justify-center px-2" : "px-6")}>
           <span
@@ -193,10 +198,11 @@ export function Sidebar({
       />
 
       <div className={clsx("flex flex-col gap-0.5 py-2 pb-3", collapsed ? "px-2" : "px-3")}>
+        <TorRow collapsed={collapsed} />
         {onLock && (
           <NavItem
             label="Lock"
-            icon={<Lock size={18} strokeWidth={1.5} aria-hidden />}
+            icon={<Lock size={20} strokeWidth={1.5} aria-hidden />}
             collapsed={collapsed}
             active={false}
             onClick={onLock}
@@ -204,7 +210,7 @@ export function Sidebar({
         )}
         <NavItem
           label="Settings"
-          icon={<Settings size={18} strokeWidth={1.5} aria-hidden />}
+          icon={<Settings size={20} strokeWidth={1.5} aria-hidden />}
           collapsed={collapsed}
           active={view === "settings"}
           onClick={() => setView("settings")}
@@ -215,12 +221,7 @@ export function Sidebar({
           describedBy={collapsed && lines.length > 0 ? syncLineId : undefined}
           icon={
             <span className="relative inline-flex">
-              <RefreshCw
-                size={18}
-                strokeWidth={1.5}
-                aria-hidden
-                className={syncing ? "motion-safe:animate-spin" : undefined}
-              />
+              <SpinIcon icon={RefreshCw} active={syncing} size={20} />
               {/* Folded, the line below is gone: an old or failed sync
                   stays in sight as a mark on the icon, never as its
                   colour alone. */}
@@ -248,9 +249,9 @@ export function Sidebar({
           label={masked ? "Show amounts" : "Hide amounts"}
           icon={
             masked ? (
-              <EyeOff size={18} strokeWidth={1.5} aria-hidden className="text-primary" />
+              <EyeOff size={20} strokeWidth={1.5} aria-hidden className="text-primary" />
             ) : (
-              <Eye size={18} strokeWidth={1.5} aria-hidden />
+              <Eye size={20} strokeWidth={1.5} aria-hidden />
             )
           }
           collapsed={collapsed}
@@ -369,7 +370,7 @@ function NavItem({
       aria-describedby={describedBy}
       className={clsx(
         "group relative flex w-full cursor-pointer items-center rounded-md text-left font-ui text-sm font-medium",
-        "transition-colors duration-150 disabled:cursor-default",
+        "transition-colors disabled:cursor-default",
         !busy && "disabled:opacity-40",
         collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
         active
@@ -412,6 +413,9 @@ function WalletSwitcher({
         ? UNKNOWN
         : formatAmount(wallet.cached.balance.total, unit);
   const [open, setOpen] = useState(false);
+  // The menu fades out like every anchored panel; while it leaves it is
+  // out of reach of the keyboard and of assistive technologies.
+  const menu = useExit(open, "fast");
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -472,7 +476,7 @@ function WalletSwitcher({
           aria-label="Add a wallet"
           className={clsx(
             "flex w-full cursor-pointer items-center rounded-md border border-dashed border-border",
-            "font-ui text-sm text-muted transition-colors duration-150 hover:bg-sunken/60 hover:text-text",
+            "font-ui text-sm text-muted transition-colors hover:bg-sunken/60 hover:text-text",
             collapsed ? "h-10 justify-center" : "gap-2 px-3 py-2.5",
           )}
         >
@@ -483,65 +487,82 @@ function WalletSwitcher({
     );
   }
 
+  const switcher = (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={() => setOpen(!open)}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      title={collapsed ? (active ? active.name : "Switch wallet") : undefined}
+      aria-label={active ? `Wallet: ${active.name}` : "Switch wallet"}
+      className={clsx(
+        "flex w-full cursor-pointer items-center rounded-md bg-sunken/70",
+        "transition-colors hover:bg-sunken",
+        collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
+      )}
+    >
+      <span
+        aria-hidden
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
+      >
+        {/* `data-icon` names the glyph for a test, which should not read
+            a class. */}
+        <ActiveGlyph size={16} strokeWidth={1.5} data-icon={active?.icon ?? "wallet"} />
+      </span>
+      {!collapsed && (
+        <>
+          <span className="flex min-w-0 flex-1 flex-col text-left">
+            <span data-full-name className="truncate font-ui text-sm font-medium text-text">
+              {active?.name ?? "Select a wallet"}
+            </span>
+            {active && (
+              <span className="tabular truncate text-[11px] text-muted">
+                {balanceOf(active)}
+              </span>
+            )}
+          </span>
+          <ChevronsUpDown
+            size={14}
+            strokeWidth={1.5}
+            aria-hidden
+            className="shrink-0 text-muted"
+          />
+        </>
+      )}
+    </button>
+  );
+
   return (
     <div ref={rootRef} className={clsx("relative", collapsed ? "px-2" : "px-3")}>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={collapsed ? (active ? active.name : "Switch wallet") : undefined}
-        aria-label={active ? `Wallet: ${active.name}` : "Switch wallet"}
-        className={clsx(
-          "flex w-full cursor-pointer items-center rounded-md bg-sunken/70",
-          "transition-colors duration-150 hover:bg-sunken",
-          collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
-        )}
-      >
-        <span
-          aria-hidden
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
-        >
-          {/* `data-icon` names the glyph for a test, which should not read
-              a class. */}
-          <ActiveGlyph size={15} strokeWidth={1.5} data-icon={active?.icon ?? "wallet"} />
-        </span>
-        {!collapsed && (
-          <>
-            <span className="flex min-w-0 flex-1 flex-col text-left">
-              <span className="truncate font-ui text-sm font-medium text-text">
-                {active?.name ?? "Select a wallet"}
-              </span>
-              {active && (
-                <span className="tabular truncate text-[11px] text-muted">
-                  {balanceOf(active)}
-                </span>
-              )}
-            </span>
-            <ChevronsUpDown
-              size={14}
-              strokeWidth={1.5}
-              aria-hidden
-              className="shrink-0 text-muted"
-            />
-          </>
-        )}
-      </button>
+      {/* Folded, the button's title names the wallet: no text to cut. */}
+      {active && !collapsed ? (
+        <FullNameTooltip name={active.name}>{switcher}</FullNameTooltip>
+      ) : (
+        switcher
+      )}
 
-      {open && (
+      {menu.mounted && (
         <div
-          ref={(node) => {
-            menuRef.current = node;
-            drag.listRef(node);
-          }}
+          ref={open ? menuRef : undefined}
           role="menu"
           aria-label="Wallets"
+          aria-hidden={menu.leaving || undefined}
+          inert={menu.leaving}
           className={clsx(
-            "absolute z-40 max-h-[60vh] overflow-y-auto rounded-md bg-surface p-1.5 shadow-overlay",
+            "absolute z-40 flex max-h-[60vh] flex-col rounded-md bg-surface p-1.5 shadow-overlay",
+            menu.leaving ? "pointer-events-none animate-menu-out" : "animate-menu-in",
             collapsed ? "left-full top-0 ml-2 w-64" : "left-3 right-3 top-full mt-1.5",
           )}
         >
+          {/* Only the wallets scroll: "Add a wallet" stays in sight under
+              them, however many there are. The list takes the menu's
+              padding inside it, so a row's focus ring is not cut. */}
+          <div
+            ref={drag.listRef}
+            role="none"
+            className="relative -m-1.5 min-h-0 overflow-y-auto p-1.5"
+          >
           {shown.map((wallet, index) => {
             const current = wallet.id === activeWalletId;
             const Glyph = walletGlyph(wallet.icon);
@@ -559,48 +580,50 @@ function WalletSwitcher({
                   dragging && "z-10 rounded-md bg-surface opacity-80",
                 )}
               >
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={current}
-                  tabIndex={-1}
-                  onClick={() => {
-                    setOpen(false);
-                    openWallet(wallet.id);
-                  }}
-                  className={clsx(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md py-2 pl-2.5 text-left",
-                    "transition-colors duration-150 group-hover:bg-sunken/70",
-                    movable ? "pr-10" : "pr-2.5",
-                    current ? "bg-sunken/50" : undefined,
-                  )}
-                >
-                  <Glyph
-                    size={15}
-                    strokeWidth={1.5}
-                    aria-hidden
-                    data-icon={wallet.icon}
-                    className="shrink-0 text-muted"
-                  />
-                  {/* Two lines: the name gets the full width, the balance
-                      reads below it — names are the thing being chosen. */}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-ui text-sm font-medium text-text">
-                      {wallet.name}
-                    </span>
-                    <span className="tabular truncate text-[11px] text-muted">
-                      {balanceOf(wallet)}
-                    </span>
-                  </span>
-                  {current && (
-                    <Check
-                      size={14}
-                      strokeWidth={2}
+                <FullNameTooltip name={wallet.name}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    tabIndex={-1}
+                    onClick={() => {
+                      setOpen(false);
+                      openWallet(wallet.id);
+                    }}
+                    className={clsx(
+                      "flex w-full cursor-pointer items-center gap-2.5 rounded-md py-2 pl-2.5 text-left",
+                      "transition-colors group-hover:bg-sunken/70",
+                      movable ? "pr-10" : "pr-2.5",
+                      current ? "bg-sunken/50" : undefined,
+                    )}
+                  >
+                    <Glyph
+                      size={16}
+                      strokeWidth={1.5}
                       aria-hidden
-                      className="shrink-0 text-primary"
+                      data-icon={wallet.icon}
+                      className="shrink-0 text-muted"
                     />
-                  )}
-                </button>
+                    {/* Two lines: the name gets the full width, the balance
+                        reads below it — names are the thing being chosen. */}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span data-full-name className="truncate font-ui text-sm font-medium text-text">
+                        {wallet.name}
+                      </span>
+                      <span className="tabular truncate text-[11px] text-muted">
+                        {balanceOf(wallet)}
+                      </span>
+                    </span>
+                    {current && (
+                      <Check
+                        size={14}
+                        strokeWidth={2}
+                        aria-hidden
+                        className="shrink-0 text-primary"
+                      />
+                    )}
+                  </button>
+                </FullNameTooltip>
                 {movable && (
                   // A 40px hand for a 14px glyph: the desktop minimum target.
                   <span
@@ -609,7 +632,7 @@ function WalletSwitcher({
                     {...drag.handleProps(index)}
                     className={clsx(
                       "absolute right-0 top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-sm text-muted",
-                      "transition-opacity duration-150 group-hover:opacity-100",
+                      "transition-opacity group-hover:opacity-100",
                       dragging ? "cursor-grabbing opacity-100" : "cursor-grab opacity-0",
                     )}
                   >
@@ -619,7 +642,9 @@ function WalletSwitcher({
               </div>
             );
           })}
-          <div aria-hidden className="mx-1 my-1 h-px bg-border/60" />
+          <DropLine y={drag.lineY} />
+          </div>
+          <div aria-hidden className="mx-1 my-1 h-px shrink-0 bg-border/60" />
           <button
             type="button"
             role="menuitem"
@@ -628,12 +653,11 @@ function WalletSwitcher({
               setOpen(false);
               setAddWalletOpen(true);
             }}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-ui text-sm text-muted transition-colors duration-150 hover:bg-sunken/70 hover:text-text"
+            className="flex w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-ui text-sm text-muted transition-colors hover:bg-sunken/70 hover:text-text"
           >
-            <Plus size={15} strokeWidth={1.5} aria-hidden className="shrink-0" />
+            <Plus size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
             Add a wallet
           </button>
-          <DropLine y={drag.lineY} />
         </div>
       )}
     </div>

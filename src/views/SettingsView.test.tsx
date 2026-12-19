@@ -19,6 +19,7 @@ import { coreCase } from "../test/core";
 import { PREFERENCES, PRICE_TABLE } from "../test/fixtures";
 import { BackendSection } from "./settings/BackendSection";
 import { SettingsView } from "./SettingsView";
+import { sentence } from "../lib/sentence";
 
 // The camera is a button that hands one code over, the way the scanner
 // does once its frames assemble. What it takes to decode them is the
@@ -228,7 +229,7 @@ describe("saving a server address", () => {
     await user.type(field("Host"), `${Array(10).fill("abandon").join(" ")} about:50002`);
     await user.click(screen.getByRole("button", { name: "Save backend" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence(reason));
   });
 
   /** An address the core refuses is refused before its certificate is
@@ -245,7 +246,7 @@ describe("saving a server address", () => {
     await user.type(field("Host"), "[[abcdef.onion:50001]");
     await user.click(screen.getByRole("button", { name: "Save backend" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence(reason));
     expect(saved).toEqual([]);
     expect(calls.map((call) => call.cmd)).not.toContain("inspect_certificate");
   });
@@ -385,18 +386,25 @@ describe("saving a server address", () => {
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Save backend" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
   });
 });
 
 describe("testing the backend once saved", () => {
   /** The section's own commands, an address the core reads as given,
       and a test answered when the test chooses. */
-  function mockCheckIpc(options: { stored?: () => Promise<void> } = {}) {
+  function mockCheckIpc(
+    options: { stored?: () => Promise<void>; cancelled?: () => Promise<boolean> } = {},
+  ) {
     const checks: unknown[] = [];
+    const cancels: unknown[] = [];
     let answer: (check: BackendCheck) => void = () => {};
     let fail: (error: unknown) => void = () => {};
     mockIPC((cmd, args) => {
+      if (cmd === "cancel_backend_check") {
+        cancels.push(args);
+        return options.cancelled?.() ?? true;
+      }
       if (cmd === "public_servers") return [];
       if (cmd === "live_limits") return LIVE_LIMITS;
       if (cmd === "inspect_certificate") return { host: "node.local:50002", status: "trusted" };
@@ -412,6 +420,7 @@ describe("testing the backend once saved", () => {
     });
     return {
       checks,
+      cancels,
       answer: (check: BackendCheck) => act(async () => answer(check)),
       fail: (error: unknown) => act(async () => fail(error)),
       stored: options.stored,
@@ -546,6 +555,121 @@ describe("testing the backend once saved", () => {
     expect(screen.getByRole("button", { name: "Test again" })).toBeInTheDocument();
   });
 
+  it.each<[string, BackendConfig, BackendCheck, string]>([
+    [
+      "a name that does not resolve",
+      ELECTRUM,
+      failed({ problem: "host_not_found" }),
+      "This name does not resolve. Check the spelling of the host.",
+    ],
+    [
+      "an Electrum port that expects TLS",
+      ELECTRUM,
+      failed({ problem: "needs_tls" }),
+      "This port expects TLS. Turn TLS on.",
+    ],
+    [
+      "an Esplora address that expects HTTPS",
+      ESPLORA,
+      failed({ host: "node.local", problem: "needs_tls" }),
+      "This address expects HTTPS. Use https:// instead.",
+    ],
+    [
+      "a certificate Electrum has to review",
+      ELECTRUM,
+      failed({ problem: "certificate" }),
+      "The server's certificate is not accepted. Press Save backend to review it.",
+    ],
+    [
+      "something else than Electrum on the port",
+      ELECTRUM,
+      failed({ problem: "not_electrum" }),
+      "Something answers on this port, but not an Electrum server. Check the port: Electrum often uses 50001, or 50002 with TLS.",
+    ],
+    [
+      "something else than Esplora at the address",
+      ESPLORA,
+      failed({ host: "node.local", problem: "not_esplora" }),
+      "Something answers at this address, but not an Esplora API. Check the URL, path included: it often ends in /api.",
+    ],
+    [
+      "a server that does not answer",
+      ELECTRUM,
+      failed({ problem: "no_answer" }),
+      "The server does not answer. Check the address, and that this device can reach it: same network, VPN or firewall.",
+    ],
+  ])("keeps the personal backend's own words for %s", async (_, config, check, advice) => {
+    const core = mockCheckIpc();
+    renderStored(config);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(check);
+
+    expect(status()).toHaveTextContent(advice);
+  });
+
+  /** A public server's form has no host, port, TLS or path: advice that
+      names one asks for a gesture the person cannot make. */
+  const FORM_WORDS = /\b(port|TLS|HTTPS|host|spelling|URL|path|address|VPN)\b|https?:\/\/|\/api/i;
+  const PUBLIC_SERVERS: [string, BackendConfig][] = [
+    ["the automatic rotation", { type: "public_esplora" }],
+    ["a chosen server", { type: "public_esplora", server: "blockstream.info" }],
+  ];
+
+  describe.each(PUBLIC_SERVERS)("a failure of %s", (_, config) => {
+    it.each<[string, Partial<Extract<BackendCheck, { outcome: "failed" }>>]>([
+      ["a name that does not resolve", { problem: "host_not_found" }],
+      ["a refused connection", { problem: "refused" }],
+      ["no answer", { problem: "no_answer" }],
+      ["no answer from an onion service", { problem: "no_answer", tor: true }],
+      ["a port without TLS", { problem: "not_tls" }],
+      ["a port that expects TLS", { problem: "needs_tls" }],
+      ["an answer that is not Electrum", { problem: "not_electrum" }],
+      ["an answer that is not Esplora", { problem: "not_esplora" }],
+      ["a certificate that is not accepted", { problem: "certificate" }],
+    ])("asks for nothing the form lacks, for %s", async (__, fields) => {
+      const core = mockCheckIpc();
+      renderStored(config);
+      const user = userEvent.setup();
+      await user.click(save());
+      await core.answer(failed({ host: "", ...fields }));
+
+      const notice = status().textContent ?? "";
+      expect(notice).not.toMatch(FORM_WORDS);
+      expect(notice).toContain("choose another public server");
+    });
+
+    it("points at the connection when the server cannot be reached", async () => {
+      const core = mockCheckIpc();
+      renderStored(config);
+      const user = userEvent.setup();
+      await user.click(save());
+      await core.answer(failed({ host: "", problem: "no_answer" }));
+
+      expect(status()).toHaveTextContent("Check this device's internet connection");
+    });
+
+    it("points at another network when something may answer in the server's place", async () => {
+      const core = mockCheckIpc();
+      renderStored(config);
+      const user = userEvent.setup();
+      await user.click(save());
+      await core.answer(failed({ host: "", problem: "certificate" }));
+
+      expect(status()).toHaveTextContent("try another network");
+    });
+
+    it("keeps the sentence of a problem that is not about the form", async () => {
+      const core = mockCheckIpc();
+      renderStored(config);
+      const user = userEvent.setup();
+      await user.click(save());
+      await core.answer(failed({ host: "", problem: "bad_chain" }));
+
+      expect(status()).toHaveTextContent("The server's chain does not hold up. Use another server.");
+    });
+  });
+
   /** A backend that does not work costs no funds and tells no one
       anything: amber, the colour of what is worth reading, not red. */
   it("reads a failure in amber, never in red", async () => {
@@ -604,7 +728,122 @@ describe("testing the backend once saved", () => {
     expect(screen.queryByRole("button", { name: "Test again" })).not.toBeInTheDocument();
   });
 
-  it("drops the answer of a test once the form changed under it", async () => {
+  const cancel = () => screen.getByRole("button", { name: "Cancel the connection test" });
+  const CANCELLED = coreCase<BackendCheck>("BackendCheck", "cancelled");
+
+  /** What a cancelled test leaves: the backend saved, said untested. */
+  function expectCancelled() {
+    expect(status()).toHaveTextContent("Test cancelled");
+    expect(status()).toHaveTextContent("The backend is saved, but not tested.");
+    expect(within(status()).getByRole("button", { name: "Test again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel the connection test" })).not.toBeInTheDocument();
+  }
+
+  it("stops the test under way on Cancel, in the core and on screen", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+    // The word on the button is the plain one; its name says what it stops.
+    expect(cancel()).toHaveTextContent(/^Cancel$/);
+
+    await user.click(cancel());
+    expectCancelled();
+    expect(core.cancels).toEqual([{ network: "mainnet" }]);
+    expect(save()).not.toHaveAttribute("aria-busy");
+  });
+
+  it.each<[string, BackendCheck]>([
+    ["a server that answered", coreCase<BackendCheck>("BackendCheck", "reached_electrum")],
+    ["a server that refused", coreCase<BackendCheck>("BackendCheck", "refused")],
+  ])("keeps a cancelled test cancelled when %s lands late", async (_, late) => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+    await user.click(cancel());
+
+    await core.answer(late);
+    expectCancelled();
+  });
+
+  it("says a test the core cancelled itself was cancelled", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await core.answer(CANCELLED);
+
+    expectCancelled();
+    expect(save()).not.toHaveAttribute("aria-busy");
+  });
+
+  it("starts the next test once the core has stopped the cancelled one", async () => {
+    let stopped: (was: boolean) => void = () => {};
+    const core = mockCheckIpc({
+      cancelled: () =>
+        new Promise<boolean>((resolve) => {
+          stopped = resolve;
+        }),
+    });
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(core.checks).toHaveLength(1));
+    await user.click(cancel());
+    await user.click(screen.getByRole("button", { name: "Test again" }));
+    expect(status()).toHaveTextContent("Testing the connection…");
+    // Sent first, the new test would be the one the cancel stops.
+    expect(core.checks).toHaveLength(1);
+
+    await act(async () => stopped(true));
+    expect(core.checks).toHaveLength(2);
+  });
+
+  it("hands the keyboard from Cancel to Test again", async () => {
+    mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+    // Save backend keeps the focus it was pressed with, busy, and Tab
+    // goes on to Cancel.
+    expect(save()).toHaveFocus();
+    await user.tab();
+    expect(cancel()).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expectCancelled();
+    expect(within(status()).getByRole("button", { name: "Test again" })).toHaveFocus();
+  });
+
+  it("hands the keyboard on to Test again when the test ends under Cancel", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+    await user.tab();
+    expect(cancel()).toHaveFocus();
+
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(screen.getByRole("button", { name: "Test again" })).toHaveFocus();
+  });
+
+  it("leaves the focus where it is when the test ends elsewhere", async () => {
+    const core = mockCheckIpc();
+    renderStored(ELECTRUM);
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(save()).toHaveFocus();
+  });
+
+  it("cancels the test under way once the form changes", async () => {
     const core = mockCheckIpc();
     renderStored(ELECTRUM);
     const user = userEvent.setup();
@@ -612,11 +851,38 @@ describe("testing the backend once saved", () => {
     await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
 
     await user.type(field("Port"), "1");
-    // Still one test at a time: the one under way keeps the button.
-    expect(save()).toHaveAttribute("aria-busy", "true");
-    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(core.cancels).toEqual([{ network: "mainnet" }]);
     expect(status()).toHaveTextContent("");
     expect(save()).not.toHaveAttribute("aria-busy");
+    // What the core still answers is about an address no longer shown.
+    await core.answer(CANCELLED);
+    expect(status()).toHaveTextContent("");
+  });
+
+  it("leaves another network's test alone when a form changes", async () => {
+    const core = mockCheckIpc();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const on = (network: "mainnet" | "signet") => (
+      <QueryClientProvider client={client}>
+        <BackendSection
+          network={network}
+          settings={{ ...SETTINGS, backends: { mainnet: ELECTRUM, signet: ELECTRUM } }}
+          onSave={async () => {}}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(on("mainnet"));
+    const user = userEvent.setup();
+    await user.click(save());
+    await waitFor(() => expect(status()).toHaveTextContent("Testing the connection…"));
+
+    rerender(on("signet"));
+    await user.type(field("Port"), "1");
+    expect(core.cancels).toEqual([]);
+    rerender(on("mainnet"));
+    expect(status()).toHaveTextContent("Testing the connection…");
+    await core.answer(coreCase<BackendCheck>("BackendCheck", "reached_electrum"));
+    expect(status()).toHaveTextContent("Connected to electrum.example.org:50002");
   });
 
   it("tests nothing the vault would not store", async () => {
@@ -625,7 +891,7 @@ describe("testing the backend once saved", () => {
     const user = userEvent.setup();
     await user.click(save());
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
     expect(core.checks).toEqual([]);
     expect(status()).toHaveTextContent("");
   });
@@ -652,6 +918,154 @@ describe("testing the backend once saved", () => {
     expect(save()).not.toHaveAttribute("aria-busy");
     rerender(on("mainnet"));
     expect(status()).toHaveTextContent("refused the connection");
+  });
+});
+
+describe("the TLS switch of a server typed by hand", () => {
+  /** The core's reading of an address with no scheme, as `parse_backend`
+      gives it: a conventional plain port, or an onion on any other one,
+      means no TLS; a name it cannot read yet is refused. */
+  function readLikeTheCore(input: string): ScannedBackend {
+    const colon = input.lastIndexOf(":");
+    const host = input.slice(0, colon);
+    const port = Number(input.slice(colon + 1));
+    if (!host.includes(".")) throw new Error(`${host} does not look like a server address`);
+    const onion = host.endsWith(".onion");
+    const tls = [50001, 60001, 20001, 50003].includes(port)
+      ? false
+      : [50002, 60002, 20002, 50004].includes(port)
+        ? true
+        : !onion;
+    return { kind: "electrum", url: `${tls ? "ssl" : "tcp"}://${input}`, host, port, tls, onion };
+  }
+
+  function mockReading() {
+    const read: string[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "public_servers") return [];
+      if (cmd === "inspect_certificate") return { host: "", status: { type: "trusted" } };
+      if (cmd === "live_limits") return LIVE_LIMITS;
+      if (cmd === "parse_backend") {
+        const input = (args as { input: string }).input;
+        read.push(input);
+        try {
+          return readLikeTheCore(input);
+        } catch (error) {
+          return Promise.reject({ kind: "server", message: String(error) }) as never;
+        }
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    return read;
+  }
+
+  /** An empty Electrum form: nothing of one's own stored yet. */
+  async function emptyForm(saved: BackendConfig[] = []) {
+    renderBackend((config) => saved.push(config), { ...SETTINGS, backends: {} });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /my own electrum server/i }));
+    expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true");
+    return user;
+  }
+
+  async function typePort(user: ReturnType<typeof userEvent.setup>, port: string) {
+    await user.clear(field("Port"));
+    await user.type(field("Port"), port);
+  }
+
+  it("turns TLS off for an onion on the plain port, and says why", async () => {
+    const read = mockReading();
+    const saved: BackendConfig[] = [];
+    const user = await emptyForm(saved);
+    await user.type(field("Host"), "gerfautexample123.onion");
+    await typePort(user, "50001");
+
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "false"));
+    expect(
+      screen.getByText("TLS turned off: Tor already encrypts the connection to an onion server."),
+    ).toBeInTheDocument();
+    // Read by the core, as a scanned address with no scheme.
+    expect(read.at(-1)).toBe("gerfautexample123.onion:50001");
+
+    await user.click(screen.getByRole("button", { name: "Save backend" }));
+    expect(saved).toEqual([
+      { type: "custom_electrum", url: "tcp://gerfautexample123.onion:50001" },
+    ]);
+  });
+
+  it("follows the port back and forth, and names it", async () => {
+    mockReading();
+    const user = await emptyForm();
+    await user.type(field("Host"), "node.example.org");
+    await typePort(user, "50001");
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByText("TLS turned off: port 50001 usually runs without it.")).toBeInTheDocument();
+
+    await typePort(user, "50002");
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByText(/TLS turned off/)).not.toBeInTheDocument();
+  });
+
+  /** A name of the local network, with no dot: the core does not read
+      it as an address, so the port decides alone. */
+  it("lets the port decide for a bare host name", async () => {
+    const read = mockReading();
+    const user = await emptyForm();
+    await user.type(field("Host"), "umbrel");
+    await typePort(user, "50001");
+
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByText("TLS turned off: port 50001 usually runs without it.")).toBeInTheDocument();
+    expect(read).toContain("electrum.invalid:50001");
+  });
+
+  /** An onion turned TLS off; the host is then replaced by one the
+      onion reason no longer covers. The switch must not stay off with
+      a reason that is no longer true. */
+  it("turns TLS back on when the address that turned it off is gone", async () => {
+    mockReading();
+    const user = await emptyForm();
+    await user.type(field("Host"), "gerfautexample123.onion");
+    await typePort(user, "50005");
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "false"));
+
+    await user.clear(field("Host"));
+    await user.type(field("Host"), "umbrel");
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByText(/TLS turned off/)).not.toBeInTheDocument();
+
+    // And with no address left to read at all.
+    await user.type(field("Host"), ".onion");
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "false"));
+    await user.clear(field("Port"));
+    await waitFor(() => expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByText(/TLS turned off/)).not.toBeInTheDocument();
+  });
+
+  it("never overrides a switch the person set", async () => {
+    mockReading();
+    const user = await emptyForm();
+    await user.type(field("Host"), "node.example.org");
+    await user.click(toggle("Use TLS"));
+    await user.click(toggle("Use TLS"));
+    await typePort(user, "50001");
+
+    // Nothing to wait for: the core is no longer asked.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(/TLS turned off/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the switch of a stored server as it was saved", async () => {
+    const read = mockReading();
+    renderBackend();
+    const user = userEvent.setup();
+    expect(field("Host")).toHaveValue("node.local");
+    await typePort(user, "50001");
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(toggle("Use TLS")).toHaveAttribute("aria-checked", "true");
+    expect(read).toEqual([]);
   });
 });
 
@@ -725,7 +1139,7 @@ describe("scanning a server address", () => {
 
     await scanCode(user, "xpub661MyMwAqRbcFexample");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence(reason));
     // Not one field moved, and the choice is where it was.
     expect(screen.getByRole("radio", { name: /my own electrum server/i })).toBeChecked();
     expect(field("Host")).toHaveValue("node.local");
@@ -910,6 +1324,176 @@ describe("this is my node", () => {
   });
 });
 
+describe("Automatic through Tor", () => {
+  const AUTOMATIC: Settings = { ...SETTINGS, backends: { mainnet: { type: "public_esplora" } } };
+  const ON: Settings = {
+    ...SETTINGS,
+    backends: { mainnet: { type: "public_esplora", tor: true } },
+  };
+
+  /** The catalogue of one named operator, and a test that answers. */
+  function mockServers() {
+    mockIPC((cmd) => {
+      if (cmd === "public_servers")
+        return [
+          {
+            id: "blockstream.info",
+            label: "blockstream.info",
+            protocol: "esplora",
+            url: "https://blockstream.info/api",
+            self_signed: false,
+          },
+        ];
+      if (cmd === "check_backend")
+        return coreCase<BackendCheck>("BackendCheck", "reached_esplora_over_tor");
+      return undefined;
+    });
+  }
+
+  const save = () => userEvent.setup().click(screen.getByRole("button", { name: "Save backend" }));
+  const tor = () => toggle("Through Tor");
+
+  it("is off by default, says what it does, and goes along once turned on", async () => {
+    mockServers();
+    const saved: BackendConfig[] = [];
+    renderBackend((config) => saved.push(config), AUTOMATIC);
+    const user = userEvent.setup();
+    expect(tor()).toHaveAttribute("aria-checked", "false");
+    expect(tor()).toHaveAccessibleDescription(
+      "The same servers, at their .onion addresses: syncs, Live watch, price and update checks. Without Tor, nothing goes out.",
+    );
+
+    await user.click(tor());
+    expect(tor()).toHaveAttribute("aria-checked", "true");
+    // The form's to change: nothing is stored before Save.
+    expect(saved).toEqual([]);
+    await save();
+    await waitFor(() => expect(saved).toEqual([{ type: "public_esplora", tor: true }]));
+    await waitFor(() => expect(useBackendSave.getState().tests.mainnet?.state).not.toBe("testing"));
+
+    await user.click(tor());
+    await save();
+    await waitFor(() => expect(saved.at(-1)).toEqual({ type: "public_esplora" }));
+    // Off, the field is gone, not false: the vault reads as before.
+    expect(saved.at(-1)).not.toHaveProperty("tor");
+  });
+
+  /** The core leaves the field out while off, and the form rebuilds the
+      config at every save: read back and sent back, or a save turns it
+      off without a word. */
+  it("is read back on, and stays on when the form is saved again", async () => {
+    mockServers();
+    const saved: BackendConfig[] = [];
+    renderBackend((config) => saved.push(config), ON);
+    const user = userEvent.setup();
+    expect(tor()).toHaveAttribute("aria-checked", "true");
+
+    // A trip through another source and back changes nothing stored.
+    await user.click(screen.getByRole("radio", { name: /my own esplora/i }));
+    expect(screen.queryByRole("switch", { name: "Through Tor" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /public api/i }));
+    await save();
+    await waitFor(() => expect(saved).toEqual([{ type: "public_esplora", tor: true }]));
+  });
+
+  it("goes with a named server, which is saved without Tor, and comes back with Automatic", async () => {
+    mockServers();
+    const saved: BackendConfig[] = [];
+    renderBackend((config) => saved.push(config), ON);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Public server" }));
+    await user.click(await screen.findByRole("option", { name: /^blockstream\.info/ }));
+    expect(screen.queryByRole("switch", { name: "Through Tor" })).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(saved).toEqual([{ type: "public_esplora", server: "blockstream.info" }]),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Public server" }));
+    await user.click(await screen.findByRole("option", { name: /Automatic/ }));
+    expect(tor()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("is not offered for a server the catalogue no longer lists", async () => {
+    mockServers();
+    renderBackend(() => {}, {
+      ...SETTINGS,
+      backends: { mainnet: { type: "public_esplora", server: "electrum:retired.example.org" } },
+      retired_servers: { mainnet: "retired.example.org" },
+    });
+    expect(await screen.findByText(/is no longer offered/)).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Through Tor" })).not.toBeInTheDocument();
+  });
+
+  it("says why the core would not store it, in its words", async () => {
+    mockServers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <BackendSection
+          network="mainnet"
+          settings={AUTOMATIC}
+          onSave={() =>
+            Promise.reject({
+              kind: "server",
+              message: "no public server of this network has an onion address",
+            })
+          }
+        />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(tor());
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No public server of this network has an onion address.",
+    );
+    // The refused choice stays on screen beside its reason.
+    expect(tor()).toHaveAttribute("aria-checked", "true");
+  });
+
+  /** Saved off, the Tor card says so at once: the indicators read the
+      transport again every few seconds, and those seconds would still
+      say Tor of syncs that already go out without it. */
+  it("leaves the Tor card saying so as soon as it is saved off", async () => {
+    let through = true;
+    mockSettingsIpc({
+      tor_activity: () => (through ? { state: "on", via: "embedded" } : { state: "off" }),
+      set_backend: () => {
+        through = false;
+        return undefined;
+      },
+      check_backend: () => new Promise(() => {}),
+    });
+    useUi.setState({ view: "settings", settingsSection: "network" });
+    renderSettings([WALLET], ON);
+    const user = userEvent.setup();
+    expect(await screen.findByText("Connections go through the built-in Tor.")).toBeInTheDocument();
+
+    await user.click(tor());
+    await save();
+    expect(
+      await screen.findByText("Your server is reached directly, without Tor."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Connections go through the built-in Tor.")).not.toBeInTheDocument();
+  });
+
+  it("warns that a test through Tor takes longer", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "public_servers") return [];
+      if (cmd === "check_backend") return new Promise(() => {});
+      return undefined;
+    });
+    renderBackend(() => {}, ON);
+    await save();
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Testing the connection through Tor. This can take a minute or two.",
+      ),
+    );
+  });
+});
+
 // --- the sections --------------------------------------------------------
 
 /** What the core answers about Tor on a machine with no daemon. */
@@ -994,6 +1578,8 @@ function mockSettingsIpc(
         return [];
       case "tor_status":
         return TOR_STATUS;
+      case "tor_activity":
+        return { state: "off" };
       case "list_wallets":
         return [WALLET];
       case "set_app_pref":
@@ -1113,7 +1699,7 @@ describe("settings sections", () => {
     // The row wears the icon the core stores.
     expect(row.querySelector("svg.lucide-wallet")).not.toBeNull();
 
-    await user.click(within(row).getByRole("button", { name: "Icon" }));
+    await user.click(within(row).getByRole("button", { name: "Change icon of Cold storage" }));
     const group = screen.getByRole("radiogroup", { name: "Icon of Cold storage" });
     expect(within(group).getAllByRole("radio")).toHaveLength(32);
     const wallet = within(group).getByRole("radio", { name: "Wallet" });
@@ -1129,7 +1715,7 @@ describe("settings sections", () => {
       { id: "w-1", icon: "snowflake" },
     ]);
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Icon" })).toHaveFocus();
+    expect(within(row).getByRole("button", { name: "Change icon of Cold storage" })).toHaveFocus();
   });
 
   it("closes the icon picker on Escape or a click outside, choosing nothing", async () => {
@@ -1137,7 +1723,7 @@ describe("settings sections", () => {
     act(() => useUi.getState().openSettings("wallets"));
     renderSettings();
     const user = userEvent.setup();
-    const trigger = screen.getByRole("button", { name: "Icon" });
+    const trigger = screen.getByRole("button", { name: "Change icon of Cold storage" });
     await user.click(trigger);
     expect(screen.getByRole("radiogroup")).toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -1159,7 +1745,7 @@ describe("settings sections", () => {
     act(() => useUi.getState().openSettings("wallets"));
     renderSettings();
     const user = userEvent.setup();
-    const trigger = screen.getByRole("button", { name: "Icon" });
+    const trigger = screen.getByRole("button", { name: "Change icon of Cold storage" });
     await user.click(trigger);
     expect(screen.getByRole("radiogroup")).toBeInTheDocument();
     await user.tab();
@@ -1232,10 +1818,10 @@ describe("settings sections", () => {
     expect(confirm).toHaveClass("bg-alert");
     const notice = within(row).getByText(/cannot be undone/).closest<HTMLElement>(".bg-pending-surface");
     expect(notice).not.toBeNull();
-    expect(within(notice!).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Cancel",
-      "Remove wallet",
-    ]);
+    const [cancel, yes, ...others] = within(notice!).getAllByRole("button");
+    expect(others).toEqual([]);
+    expect(cancel).toHaveAccessibleName("Cancel");
+    expect(yes).toBe(confirm);
 
     await user.click(within(row).getByRole("button", { name: "Cancel" }));
     expect(within(row).queryByRole("button", { name: "Remove wallet" })).not.toBeInTheDocument();
@@ -1388,8 +1974,29 @@ describe("settings sections", () => {
     await user.click(screen.getByRole("button", { name: /^Advanced/ }));
     const pin = screen.getByRole("switch", { name: "Always watch Cold storage live first" });
     await user.click(pin);
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
     expect(pin).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("lifts a dragged wallet on the overlay shadow and sets it down without it", async () => {
+    const second: WalletMeta = { ...WALLET, id: "w-2", name: "Lightning float", icon: "key" };
+    mockSettingsIpc({ list_wallets: () => [WALLET, second] });
+    act(() => useUi.getState().openSettings("wallets"));
+    renderSettings([WALLET, second]);
+    const row = (await screen.findByText("Cold storage")).closest("li")!;
+    const grip = within(row).getByTitle("Drag to reorder");
+    // At rest it lies flat, and only its shadow is ever set to move.
+    expect(row).toHaveClass("transition-shadow");
+    expect(row).not.toHaveClass("shadow-overlay");
+
+    fireEvent.pointerDown(grip, { button: 0, clientY: 20 });
+    fireEvent.pointerMove(grip, { clientY: 30 });
+    // Its own surface and the shadow, nothing faded.
+    expect(row).toHaveClass("shadow-overlay", "bg-surface");
+    expect(row.className).not.toMatch(/opacity/);
+
+    fireEvent.pointerUp(grip);
+    expect(row).not.toHaveClass("shadow-overlay");
   });
 
   it("offers no reordering to a single wallet", () => {

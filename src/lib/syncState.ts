@@ -3,6 +3,7 @@
 
 import { failureMessage } from "./ipc";
 import type { WalletSyncState as CoreSyncState, Network, SyncStamp } from "./ipc";
+import { sentence } from "./sentence";
 
 /** Where a wallet's sync stands for the screens. While a sync runs, the
     failure of the one before stays said where a screen says it. */
@@ -175,15 +176,15 @@ export function walletSyncOf(
 }
 
 /** The failure a screen says for a wallet: the last one, also while a
-    new sync runs. */
+    new sync runs. Said alone, so as a sentence. */
 export function failureOf(status: WalletSyncStatus): string | null {
   switch (status.state) {
     case "idle":
       return null;
     case "syncing":
-      return status.failure;
+      return status.failure === null ? null : sentence(status.failure);
     case "failed":
-      return status.message;
+      return sentence(status.message);
   }
 }
 

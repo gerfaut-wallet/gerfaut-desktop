@@ -175,6 +175,7 @@ jobs:
           name: smoke-linux-${{ matrix.runner }}
           if-no-files-found: ignore
           path: shots/
+          retention-days: 7
 
   # Installed, started and removed on Windows.
   windows:

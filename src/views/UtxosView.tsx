@@ -1,7 +1,9 @@
 import { SyncIndicator } from "../components/SyncIndicator";
+import { useSwap } from "../lib/motion";
 import { LoadFailure } from "../components/LoadFailure";
 import { HeaderBalance, PageHeader } from "../components/PageHeader";
-import { useSnapshot, useUtxos } from "../state/queries";
+import { useSnapshot, useUtxos, useWalletPolicy } from "../state/queries";
+import { coinBranch } from "../lib/policy";
 import { useWalletSync } from "../state/walletSync";
 import { isFirstSync } from "../lib/syncState";
 import { UtxoTable } from "./UtxoTable";
@@ -11,14 +13,22 @@ import { UtxoTable } from "./UtxoTable";
 export function UtxosView({ walletId }: { walletId: string }) {
   const snapshot = useSnapshot(walletId);
   const utxos = useUtxos(walletId, true);
+  // The coins' delays ride on the policy: until it is read, or when it
+  // fails, the table goes without that column rather than wait for it.
+  const policy = useWalletPolicy(walletId);
   const sync = useWalletSync(walletId);
+  // Loading, failed or read: each state fades in where the last stood.
+  const arrive = useSwap(
+    snapshot.isPending ? "loading" : snapshot.isError || !snapshot.data ? "failed" : "read",
+  );
 
   if (snapshot.isPending) {
-    return <p className="py-4 font-ui text-sm text-muted">Loading wallet…</p>;
+    return <p className={`py-4 font-ui text-sm text-muted ${arrive}`}>Loading wallet…</p>;
   }
   if (snapshot.isError || !snapshot.data) {
     return (
       <LoadFailure
+        className={arrive}
         what="This wallet"
         error={snapshot.error}
         retrying={snapshot.isFetching}
@@ -30,7 +40,7 @@ export function UtxosView({ walletId }: { walletId: string }) {
   const firstSync = isFirstSync(sync, snapshot.data.meta);
 
   return (
-    <div className="flex h-full flex-col pb-2">
+    <div className={`flex h-full flex-col pb-2 ${arrive}`}>
       <PageHeader
         title="UTXOs"
         count={utxos.data?.length}
@@ -62,7 +72,10 @@ export function UtxosView({ walletId }: { walletId: string }) {
           // Not the empty table either, before the first answer.
           <p className="px-3 py-4 font-ui text-sm text-muted">Syncing…</p>
         ) : (
-          <UtxoTable utxos={utxos.data ?? []} />
+          <UtxoTable
+            utxos={utxos.data ?? []}
+            timed={policy.data ? coinBranch(policy.data) : null}
+          />
         )}
       </div>
     </div>

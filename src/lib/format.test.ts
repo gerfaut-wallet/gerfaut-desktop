@@ -115,11 +115,19 @@ describe("groupThousands", () => {
 describe("truncateMiddle", () => {
   it("keeps both ends", () => {
     expect(truncateMiddle("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")).toBe(
-      "bc1qw5...f3t4",
+      "bc1qw5…f3t4",
     );
   });
   it("never lengthens", () => {
     expect(truncateMiddle("short")).toBe("short");
+  });
+  // The cut costs one character, so a value one longer than its two
+  // ends together loses nothing by being shown whole.
+  it("keeps whole a value that the cut would not shorten", () => {
+    expect(truncateMiddle("abcdefXghij", 6, 4)).toBe("abcdefXghij");
+  });
+  it("cuts the next one with a single ellipsis character", () => {
+    expect(truncateMiddle("abcdefXYghij", 6, 4)).toBe("abcdef…ghij");
   });
 });
 

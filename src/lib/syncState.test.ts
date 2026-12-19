@@ -35,7 +35,7 @@ describe("the sync state of a wallet", () => {
     );
     const status = walletSyncOf(again, "a");
     expect(status).toEqual({ state: "syncing", failure: "timed out" });
-    expect(failureOf(status)).toBe("timed out");
+    expect(failureOf(status)).toBe("Timed out.");
     const good = syncStep(again, { type: "finished", walletId: "a", ticket: 2, failure: null });
     expect(walletSyncOf(good, "a")).toEqual({ state: "idle" });
   });

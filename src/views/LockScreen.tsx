@@ -1,9 +1,11 @@
 import { Eye, EyeOff } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "../components/Button";
 import { Mark } from "../components/Mark";
-import { isCommandError } from "../lib/ipc";
+import { plainMessage } from "../lib/ipc";
 import { useLock } from "../state/lock";
+import { sentence } from "../lib/sentence";
 
 /** The screen that stands in front of everything while the app is
     locked. Nothing of a wallet is behind it: it replaces the shell,
@@ -20,6 +22,9 @@ export function LockScreen() {
   const [hidden, setHidden] = useState(true);
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // The secret just typed was refused: the field keeps an Alerte edge
+  // until the next keystroke.
+  const [refused, setRefused] = useState(false);
   const [wait, setWait] = useState(0);
   const field = useRef<HTMLInputElement>(null);
 
@@ -30,6 +35,12 @@ export function LockScreen() {
   // than a hunt for the caret.
   useEffect(() => {
     if (wait === 0) field.current?.focus();
+  }, [wait]);
+
+  // A wait that runs out has said all it had to say about the refusal:
+  // the field it leaves behind is a fresh one.
+  useEffect(() => {
+    if (wait === 0) setRefused(false);
   }, [wait]);
 
   // The core will not even look at a secret while the delay runs.
@@ -48,13 +59,14 @@ export function LockScreen() {
       const verdict = await unlock(secret);
       if (verdict.unlocked) return;
       setSecret("");
+      setRefused(true);
       if (verdict.retry_after_secs > 0) {
         setWait(verdict.retry_after_secs);
       } else {
         setMessage(pin ? "Wrong PIN" : "Wrong password");
       }
     } catch (error) {
-      setMessage(isCommandError(error) ? error.message : String(error));
+      setMessage(sentence(plainMessage(error)));
     } finally {
       setChecking(false);
       // Submitting took the focus to the button; a refused secret is
@@ -97,12 +109,18 @@ export function LockScreen() {
                   maxLength={pin ? 12 : undefined}
                   autoComplete="off"
                   spellCheck={false}
+                  aria-invalid={refused || undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setSecret(pin ? next.replace(/\D/g, "") : next);
                     setMessage(null);
+                    setRefused(false);
                   }}
-                  className="field-focus h-11 w-full rounded-sm border border-border bg-sunken px-3 pr-11 font-ui text-sm text-text disabled:opacity-60"
+                  className={cn(
+                    "field-focus h-11 w-full rounded-sm border bg-sunken px-3 pr-11 font-ui text-sm text-text disabled:opacity-60",
+                    // Refused, the edge stays Alerte under the focus too.
+                    refused ? "border-alert focus-visible:border-alert" : "border-border",
+                  )}
                 />
                 {!pin && (
                   <span className="absolute right-1 top-1/2 -translate-y-1/2">
@@ -121,22 +139,32 @@ export function LockScreen() {
                 )}
               </div>
 
-              {/* A refused secret is a fact, not an alarm: Alerte is kept
-                  for coins moving. The line holds its height whether it
-                  speaks or not, so nothing under it moves. It is a live
-                  region — the seconds inside it are not, or a screen
+              {/* A refused secret, and the wait it brings, is said in
+                  Alerte; anything else the core answers keeps the muted
+                  voice. The line holds its height whether it
+                  speaks or not, so nothing under it moves, and what it
+                  says fades in where it stands, without a shake. It is
+                  a live region, and stays one: only its words are
+                  swapped. The seconds inside are not live, or a screen
                   reader would read the whole sentence again every one. */}
               <p
                 role="status"
-                className="mt-2 min-h-5 w-full text-center font-ui text-sm text-muted"
+                className={cn(
+                  "mt-2 min-h-5 w-full text-center font-ui text-sm",
+                  refused ? "text-alert" : "text-muted",
+                )}
               >
                 {wait > 0 ? (
-                  <>
+                  <span key="wait" className="animate-swap">
                     Too many attempts. Try again in{" "}
                     <span aria-live="off">{wait}</span> s
-                  </>
+                  </span>
                 ) : (
-                  message
+                  message && (
+                    <span key={message} className="animate-swap">
+                      {message}
+                    </span>
+                  )
                 )}
               </p>
 
@@ -146,8 +174,9 @@ export function LockScreen() {
                 className="mt-2 w-full"
                 disabled={wait > 0 || secret.length === 0}
                 busy={checking}
+                busyLabel="Unlocking…"
               >
-                {checking ? "Unlocking…" : "Unlock"}
+                Unlock
               </Button>
             </form>
           </div>

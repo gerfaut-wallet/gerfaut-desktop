@@ -1,4 +1,5 @@
 import { clsx } from "clsx";
+import { useSwap } from "../lib/motion";
 import {
   Archive,
   ArrowLeftRight,
@@ -30,12 +31,12 @@ import {
   truncateMiddle,
   UNKNOWN,
 } from "../lib/format";
-import { isCommandError } from "../lib/ipc";
+import { plainMessage } from "../lib/ipc";
 import type { PriceRange, SyncStamp, TxSummary, WalletMeta, WalletSnapshot } from "../lib/ipc";
 import { policyDigest } from "../lib/policy";
 import { balanceSeries } from "../lib/series";
 import {
-  liveAnswer,
+  shownSeries,
   torDown,
   usePriceHistory,
   usePriceTable,
@@ -50,6 +51,7 @@ import { useNow } from "../state/clock";
 import { useWalletSync } from "../state/walletSync";
 import { failureOf, freshnessOf, isFirstSync } from "../lib/syncState";
 import type { Freshness } from "../lib/syncState";
+import { sentence } from "../lib/sentence";
 
 const RANGE_LABEL: Record<PriceRange, string> = {
   day: "1D",
@@ -68,13 +70,18 @@ export function HomeView({ walletId }: { walletId: string }) {
   // The failure of this wallet's last sync, still said while it syncs
   // again.
   const failure = failureOf(sync);
+  // Loading, failed or read: each state fades in where the last stood.
+  const arrive = useSwap(
+    snapshot.isPending ? "loading" : snapshot.isError || !snapshot.data ? "failed" : "read",
+  );
 
   if (snapshot.isPending) {
-    return <p className="py-4 font-ui text-sm text-muted">Loading wallet…</p>;
+    return <p className={`py-4 font-ui text-sm text-muted ${arrive}`}>Loading wallet…</p>;
   }
   if (snapshot.isError || !snapshot.data) {
     return (
       <LoadFailure
+        className={arrive}
         what="This wallet"
         error={snapshot.error}
         retrying={snapshot.isFetching}
@@ -90,7 +97,7 @@ export function HomeView({ walletId }: { walletId: string }) {
   return (
     // The page measures itself, not the window: the two columns hold
     // down to the narrowest window with the sidebar open.
-    <div className="@container flex h-full min-h-[560px] flex-col pb-2">
+    <div className={`@container flex h-full min-h-[560px] flex-col pb-2 ${arrive}`}>
       {/* No freshness line here: Watch status carries it below. */}
       <PageHeader heading={<WalletTitle key={meta.id} meta={meta} />} />
 
@@ -221,7 +228,7 @@ function WalletTitle({ meta }: { meta: WalletMeta }) {
           close();
         },
         onError: (failure) => {
-          setError(isCommandError(failure) ? failure.message : String(failure));
+          setError(sentence(plainMessage(failure)));
           close();
         },
       },
@@ -263,7 +270,7 @@ function WalletTitle({ meta }: { meta: WalletMeta }) {
             onClick={begin}
             aria-label={`Rename ${name}`}
             className={clsx(
-              "group inline-flex max-w-full cursor-pointer items-center gap-2 text-left transition-colors duration-150",
+              "group inline-flex max-w-full cursor-pointer items-center gap-2 text-left transition-colors",
               "hover:bg-sunken/60 focus-visible:bg-sunken/60",
               TITLE_BOX,
             )}
@@ -273,7 +280,7 @@ function WalletTitle({ meta }: { meta: WalletMeta }) {
               size={16}
               strokeWidth={1.5}
               aria-hidden
-              className="shrink-0 text-muted opacity-0 transition-opacity duration-150 group-hover:opacity-60 group-focus-visible:opacity-60"
+              className="shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
             />
           </button>
         )}
@@ -311,7 +318,7 @@ function PendingLine({ sats }: { sats: number }) {
   const figure = masked ? MASKED : formatAmountSigned(sats, unit);
   return (
     <p className="mt-2 flex items-center gap-1.5 tabular text-[13px] font-medium text-pending">
-      <Clock size={13} strokeWidth={1.5} aria-hidden />
+      <Clock size={14} strokeWidth={1.5} aria-hidden />
       <span>{figure}</span>
       <span className="sr-only">pending</span>
     </p>
@@ -351,10 +358,13 @@ function BalanceCard({
   // The policy in the grammar of the counts: "1 key", "2 of 3 keys",
   // "Recovery in 142 days". Until it is in, the row is only its name.
   const digest = policy.data ? policyDigest(policy.data) : { figure: "Policy", label: "" };
+  const arrive = useSwap(firstSync);
   return (
     <Card label="Total balance" className="flex-1">
       <div className="flex h-full flex-col">
-        {firstSync && !masked ? <BalanceUnknown /> : <Balance sats={balance.total} />}
+        <div key={String(firstSync)} className={arrive}>
+          {firstSync && !masked ? <BalanceUnknown /> : <Balance sats={balance.total} />}
+        </div>
         {note ? (
           <p className="mt-2 font-ui text-xs text-muted">{note}</p>
         ) : (
@@ -363,7 +373,7 @@ function BalanceCard({
         <div className="flex-1" />
         <div className="-mx-2 mt-3 border-t border-border/60 pt-2">
           <LinkRow
-            icon={<Coins size={15} strokeWidth={1.5} aria-hidden />}
+            icon={<Coins size={16} strokeWidth={1.5} aria-hidden />}
             figure={
               firstSync
                 ? UNKNOWN
@@ -377,13 +387,13 @@ function BalanceCard({
             onClick={() => setView("utxos")}
           />
           <LinkRow
-            icon={<ArrowLeftRight size={15} strokeWidth={1.5} aria-hidden />}
+            icon={<ArrowLeftRight size={16} strokeWidth={1.5} aria-hidden />}
             figure={firstSync ? UNKNOWN : groupThousands(String(meta.cached.tx_count))}
             label={`transaction${!firstSync && meta.cached.tx_count === 1 ? "" : "s"}`}
             onClick={() => setView("transactions")}
           />
           <LinkRow
-            icon={<Route size={15} strokeWidth={1.5} aria-hidden />}
+            icon={<Route size={16} strokeWidth={1.5} aria-hidden />}
             figure={digest.figure}
             label={digest.label}
             hint={policy.data ? "policy" : undefined}
@@ -416,7 +426,7 @@ function LinkRow({
     <button
       type="button"
       onClick={onClick}
-      className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-sunken/60"
+      className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-sunken/60"
     >
       <span className="text-muted">{icon}</span>
       <span className="font-ui text-[13px] text-text">
@@ -433,7 +443,7 @@ function LinkRow({
         size={14}
         strokeWidth={1.5}
         aria-hidden
-        className="ml-auto text-muted opacity-60 transition-opacity duration-150 group-hover:opacity-100"
+        className="ml-auto text-muted opacity-60 transition-opacity group-hover:opacity-100"
       />
     </button>
   );
@@ -454,12 +464,21 @@ function PriceCard() {
   // Asked once the ranges are known, so the range asked for is one the
   // source serves, and the series is asked once.
   const history = usePriceHistory(range, fiatEnabled && table !== undefined);
-  // A refresh that failed shows no price, like the amounts: the series
-  // before it stays in the cache, and its last point is not today's.
-  const answer = liveAnswer(history, fiatCurrency);
+  const now = useNow();
+  // A refresh that failed keeps the series before it on screen, dated,
+  // while it is younger than what the core keeps a quote; older, its
+  // last point would read as today's price.
+  const shown = shownSeries(
+    history,
+    { currency: fiatCurrency, source: fiatSource },
+    table?.keep_secs,
+    now,
+  );
+  const answer = shown?.series;
   const points = answer?.points ?? [];
   const first = points[0];
   const last = points[points.length - 1];
+  const arrive = useSwap(last === undefined);
   // The price on screen is the source's: the screen credits it.
   useCreditFor(fiatEnabled && last ? answer?.source : null);
   const change = first && last ? ((last.rate - first.rate) / first.rate) * 100 : null;
@@ -494,7 +513,7 @@ function PriceCard() {
       }
     >
       {last ? (
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className={`flex flex-wrap items-center gap-2.5 ${arrive}`}>
           <span className="tabular text-[22px] font-semibold leading-tight text-text">
             {formatCurrency(last.rate, fiatCurrency, { maximumFractionDigits: 0 })}
           </span>
@@ -510,6 +529,11 @@ function PriceCard() {
               {change >= 0 ? "+" : "−"}
               {Math.abs(change).toFixed(1)}%
             </span>
+          )}
+          {shown?.kept && (
+            <p className="tabular basis-full font-ui text-xs text-muted">
+              Updated {relativeTime(shown.series.at, now)}
+            </p>
           )}
         </div>
       ) : (
@@ -534,12 +558,12 @@ function ShortcutsCard() {
     <Card label="Shortcuts">
       <div className="-mx-2 -my-1">
         <LinkRow
-          icon={<Archive size={15} strokeWidth={1.5} aria-hidden />}
+          icon={<Archive size={16} strokeWidth={1.5} aria-hidden />}
           figure="Backup & sync"
           onClick={() => openSettings("backup")}
         />
         <LinkRow
-          icon={<Wallet size={15} strokeWidth={1.5} aria-hidden />}
+          icon={<Wallet size={16} strokeWidth={1.5} aria-hidden />}
           figure="Manage wallets"
           hint="rename, reorder, remove"
           onClick={() => openSettings("wallets")}
@@ -671,7 +695,7 @@ function StatusCard({
         <button
           type="button"
           onClick={() => openSettings("network")}
-          className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors duration-150 hover:bg-sunken"
+          className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors hover:bg-sunken"
         >
           Node settings →
         </button>
@@ -736,7 +760,7 @@ function ActivityCard({ snapshot, firstSync }: { snapshot: WalletSnapshot; first
           <button
             type="button"
             onClick={() => setView("transactions")}
-            className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors duration-150 hover:bg-sunken"
+            className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors hover:bg-sunken"
           >
             All transactions →
           </button>
@@ -768,7 +792,7 @@ function ActivityRow({ tx, onOpen }: { tx: TxSummary; onOpen: () => void }) {
       <button
         type="button"
         onClick={onOpen}
-        className="group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 text-left transition-colors duration-100 hover:bg-sunken/60"
+        className="group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 text-left transition-colors hover:bg-sunken/60"
       >
         <DirectionChip incoming={incoming} pending={pending} size="sm" />
         <span className="flex min-w-0 flex-1 flex-col">
@@ -788,7 +812,7 @@ function ActivityRow({ tx, onOpen }: { tx: TxSummary; onOpen: () => void }) {
           size={14}
           strokeWidth={1.5}
           aria-hidden
-          className="shrink-0 text-muted opacity-60 transition-opacity duration-150 group-hover:opacity-100"
+          className="shrink-0 text-muted opacity-60 transition-opacity group-hover:opacity-100"
         />
       </button>
     </li>

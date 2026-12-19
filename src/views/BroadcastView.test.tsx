@@ -8,6 +8,7 @@ import type { BroadcastStatus, Network, RecentBroadcast, TxPreview, TxWarning } 
 import { excursionSince } from "../lib/excursion";
 import { useUi } from "../state/store";
 import { formatFiat } from "../lib/format";
+import { fresh } from "../test/fixtures";
 
 vi.mock("../lib/links", () => ({ openLink: vi.fn() }));
 
@@ -127,7 +128,7 @@ function mount(preview: TxPreview = PREVIEW, standing: BroadcastStatus = status(
       return undefined;
     }
     if (cmd === "transaction_status") return standing;
-    if (cmd === "fetch_price") return { rate: RATE, currency: "eur", at: 0, source: "coingecko" };
+    if (cmd === "fetch_price") return fresh({ rate: RATE, currency: "eur", at: 0, source: "coingecko" });
     return undefined;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -471,7 +472,7 @@ describe("BroadcastView", () => {
     expect(alert).toHaveTextContent(
       "This is not a transaction Gerfaut can read. Paste a signed transaction in hex, or a PSBT.",
     );
-    expect(alert).toHaveTextContent("invalid transaction: not hex and not base64");
+    expect(alert).toHaveTextContent("Invalid transaction: not hex and not base64.");
     const headline = within(alert).getByText(/This is not a transaction/);
     expect(headline).toHaveClass("text-text");
     expect(headline).not.toHaveClass("text-muted");
@@ -859,6 +860,24 @@ describe("BroadcastView", () => {
       expect(screen.getAllByText("Script output").length).toBeGreaterThan(0),
     );
     expect(screen.queryByText("non-standard script")).not.toBeInTheDocument();
+  });
+
+  /** The line under the button and the picker's filter name the same
+      extensions, and the line is the button's description: in sight,
+      and said with it to a keyboard or a screen reader. */
+  it("says which files Import a file opens, before it opens", () => {
+    mount();
+    const button = screen.getByRole("button", { name: "Import a file" });
+    const said = button.getAttribute("aria-describedby");
+    const hint = said ? document.getElementById(said) : null;
+    expect(hint).toBeVisible();
+    expect(button).toHaveAccessibleDescription(hint?.textContent ?? "");
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    const filtered = (input?.accept ?? "").split(",").filter((type) => type.startsWith("."));
+    const named = hint?.textContent?.match(/\.[a-z]+\b/g) ?? [];
+    expect(filtered.length).toBeGreaterThan(0);
+    expect(new Set(named)).toEqual(new Set(filtered));
   });
 
   it("opens the file picker as an excursion, until a file is chosen", () => {

@@ -16,7 +16,7 @@ import { Button, Disclosure, IconButton } from "../../components/Button";
 import { CoverageBadge } from "../../components/CoverageBadge";
 import { DropLine, useDragReorder } from "../../components/DragReorder";
 import { Notice } from "../../components/Notice";
-import { errorMessage, isCommandError } from "../../lib/ipc";
+import { errorMessage, plainMessage } from "../../lib/ipc";
 import type { WalletMeta } from "../../lib/ipc";
 import { moveItem } from "../../lib/reorder";
 import { failureOf as syncFailureOf } from "../../lib/syncState";
@@ -35,6 +35,7 @@ import { useWalletOrder } from "../../state/walletOrder";
 import { useWalletSyncOf } from "../../state/walletSync";
 import { SaveFailure, SectionCard, SettingRow, Toggle } from "./primitives";
 import { WalletIconPicker } from "./WalletIconPicker";
+import { sentence } from "../../lib/sentence";
 
 /** Numeric gap-limit field: commits on blur or Enter, clamped to what
     the backend accepts, shared by every wallet. A value the vault
@@ -140,7 +141,7 @@ export function WalletsSection({
 
   return (
     <SectionCard
-      icon={<WalletIcon size={18} strokeWidth={1.5} />}
+      icon={<WalletIcon size={20} strokeWidth={1.5} />}
       title="Wallets"
     >
       <div className="mb-4 border-b border-border pb-4">
@@ -163,7 +164,6 @@ export function WalletsSection({
           <ul ref={drag.listRef} className="flex flex-col gap-2">
             {shown.map((wallet, index) => {
               const single = wallet.kind.type === "single_address";
-              const Glyph = walletGlyph(wallet.icon);
               const coverage = coverageOf(live.data?.status, wallet.id);
               const dragging = drag.dragging === index;
               const first = index === 0;
@@ -176,7 +176,11 @@ export function WalletsSection({
                     // The grip's glyph then starts where a row without one starts.
                     "group rounded-md border border-border bg-surface py-3 pr-4",
                     movable ? "pl-1" : "pl-4",
-                    dragging && "relative z-10 opacity-80",
+                    // Lifted, it is the one thing that floats: its own surface
+                    // and the overlay shadow, taken and given back at the
+                    // state pace.
+                    "transition-shadow duration-base",
+                    dragging && "relative z-10 shadow-overlay",
                   )}
                 >
                   {/* The name takes the room there is, and the actions go
@@ -204,16 +208,25 @@ export function WalletsSection({
                           {...drag.handleProps(index)}
                           className={clsx(
                             "inline-flex size-10 shrink-0 items-center justify-center rounded-sm text-muted",
-                            "transition-colors duration-150 hover:text-text",
+                            "transition-colors hover:text-text",
                             dragging ? "cursor-grabbing" : "cursor-grab",
                           )}
                         >
                           <GripVertical size={16} strokeWidth={1.5} />
                         </span>
                       )}
-                      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-sunken text-text">
-                        <Glyph size={16} strokeWidth={1.5} aria-hidden />
-                      </span>
+                      <WalletIconPicker
+                        name={wallet.name}
+                        value={wallet.icon}
+                        disabled={rescanning !== null}
+                        onChoose={(icon) => {
+                          setSaveFailure(null);
+                          void setIcon.mutateAsync({ id: wallet.id, icon }).then(
+                            () => showToast("Icon changed"),
+                            (error) => setSaveFailure({ id: wallet.id, error }),
+                          );
+                        }}
+                      />
                       {renaming?.id === wallet.id ? (
                         <span className="flex items-center gap-1.5">
                           <input
@@ -273,7 +286,7 @@ export function WalletsSection({
                           <span
                             className={clsx(
                               "absolute right-full top-1/2 flex -translate-y-1/2 items-center gap-1 pr-1",
-                              "pointer-events-none opacity-0 transition-opacity duration-150 ease-out",
+                              "pointer-events-none opacity-0 transition-opacity",
                               "group-focus-within:pointer-events-auto group-focus-within:opacity-100",
                               "group-hover:pointer-events-auto group-hover:opacity-100",
                             )}
@@ -294,24 +307,13 @@ export function WalletsSection({
                             </MoveButton>
                           </span>
                         )}
-                        <WalletIconPicker
-                          name={wallet.name}
-                          value={wallet.icon}
-                          disabled={rescanning !== null}
-                          onChoose={(icon) => {
-                            setSaveFailure(null);
-                            void setIcon.mutateAsync({ id: wallet.id, icon }).then(
-                              () => showToast("Icon changed"),
-                              (error) => setSaveFailure({ id: wallet.id, error }),
-                            );
-                          }}
-                        />
                         <Button
                           variant="secondary"
                           size="sm"
                           icon={ScanSearch}
                           disabled={rescanning !== null && rescanning !== wallet.id}
                           busy={rescanning === wallet.id}
+                          busyLabel="Rescanning…"
                           onClick={() => {
                             setRescanning(wallet.id);
                             void rescan
@@ -320,7 +322,7 @@ export function WalletsSection({
                               .finally(() => setRescanning(null));
                           }}
                         >
-                          {rescanning === wallet.id ? "Rescanning…" : "Rescan"}
+                          Rescan
                         </Button>
                         <Button
                           variant="secondary"
@@ -374,6 +376,7 @@ export function WalletsSection({
                           variant="danger"
                           size="sm"
                           busy={removeWallet.isPending}
+                          busyLabel="Removing…"
                           onClick={() => {
                             setRemoveFailure(null);
                             removeWallet.mutate(wallet.id, {
@@ -483,7 +486,7 @@ function LivePins({ wallets }: { wallets: WalletMeta[] }) {
                   </div>
                   {failure?.id === wallet.id && (
                     <p role="alert" className="mt-1 font-ui text-xs text-muted">
-                      {isCommandError(failure.error) ? failure.error.message : String(failure.error)}
+                      {sentence(plainMessage(failure.error))}
                     </p>
                   )}
                 </li>
@@ -520,10 +523,10 @@ function MoveButton({
       onClick={blocked ? undefined : onClick}
       className={clsx(
         "inline-flex size-10 items-center justify-center rounded-md",
-        "transition-[color,background-color] duration-150 ease-out",
+        "transition-[color,background-color,scale]",
         blocked
           ? "cursor-default text-muted/40"
-          : "cursor-pointer text-muted hover:bg-sunken hover:text-text active:scale-[0.96]",
+          : "cursor-pointer text-muted hover:bg-sunken hover:text-text active:scale-(--motion-press)",
       )}
     >
       {children}

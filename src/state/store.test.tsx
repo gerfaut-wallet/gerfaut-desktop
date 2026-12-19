@@ -105,6 +105,22 @@ describe("the shared preferences", () => {
     expect(state.sidebarCollapsed).toBe(true);
   });
 
+  /** Only an explicit "1" filters Receive: nothing stored, as on every
+      vault from before the switch, or a value this build cannot read,
+      lists every address. */
+  it("filters Receive only on an explicit on", () => {
+    const unusedOnly = (stored?: string) => {
+      useUi
+        .getState()
+        .hydratePrefs({ ...SETTINGS, app_prefs: stored === undefined ? {} : { "receive.unused_only": stored } });
+      return useUi.getState().receiveUnusedOnly;
+    };
+    expect(unusedOnly()).toBe(false);
+    expect(unusedOnly("0")).toBe(false);
+    expect(unusedOnly("yes")).toBe(false);
+    expect(unusedOnly("1")).toBe(true);
+  });
+
   it("shows the pair the price is asked by as the core stored it", async () => {
     // A currency only CoinGecko quotes, picked over mempool.space: the
     // core keeps the currency and moves the source.

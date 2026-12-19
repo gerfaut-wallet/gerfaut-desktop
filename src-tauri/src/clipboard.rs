@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tauri::{Emitter, Manager};
 
-use crate::{CommandResult, internal};
+use crate::{AppState, CommandResult, internal};
 
 /// How long a sensitive copy stays on the clipboard: time to paste it
 /// into the other app, not time to forget it is there.
@@ -130,7 +130,9 @@ impl SensitiveClipboard {
     /// A clipboard whose connections are the test's making: the first
     /// is opened at the first copy, as in the app.
     #[cfg(test)]
-    fn opening(open: impl Fn() -> Result<Box<dyn Board>, String> + Send + Sync + 'static) -> Self {
+    pub(crate) fn opening(
+        open: impl Fn() -> Result<Box<dyn Board>, String> + Send + Sync + 'static,
+    ) -> Self {
         SensitiveClipboard {
             held: Mutex::default(),
             open: Box::new(open),
@@ -228,19 +230,43 @@ where
     last
 }
 
+/// Puts `text` on the clipboard while the app is open, and answers the
+/// generation its clearing is to name. Behind the lock nothing is
+/// copied: asked again here, where the copy is made, since the lock can
+/// fall while the copy waits for a thread.
+pub(crate) fn copy_while_unlocked(
+    state: &AppState,
+    clipboard: &SensitiveClipboard,
+    text: &str,
+) -> CommandResult<u64> {
+    state.unlocked()?;
+    clipboard
+        .copy(text)
+        .map_err(|e| internal(format!("the clipboard refused the text: {e}")))
+}
+
 /// Copies a secret, kept out of the clipboard history, and clears it
 /// after [`CLEAR_AFTER`] unless something else was copied since. Answers
 /// the seconds it stays, for the confirmation to say. It reads nothing
-/// from the vault: the text is what the window already shows.
+/// from the vault: the text is what the window already shows. Behind
+/// the lock it copies nothing, like every other command with an effect.
 #[tauri::command]
-pub(crate) async fn copy_sensitive(app: tauri::AppHandle, text: String) -> CommandResult<u64> {
+pub(crate) async fn copy_sensitive(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    text: String,
+) -> CommandResult<u64> {
+    state.unlocked()?;
     let handle = app.clone();
     let generation = tauri::async_runtime::spawn_blocking(move || {
-        handle.state::<SensitiveClipboard>().copy(&text)
+        copy_while_unlocked(
+            &handle.state::<AppState>(),
+            &handle.state::<SensitiveClipboard>(),
+            &text,
+        )
     })
     .await
-    .map_err(|e| internal(format!("the clipboard did not answer: {e}")))?
-    .map_err(|e| internal(format!("the clipboard refused the text: {e}")))?;
+    .map_err(|e| internal(format!("the clipboard did not answer: {e}")))??;
 
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(CLEAR_AFTER).await;

@@ -17,9 +17,10 @@ import type {
 import { openFilePicker } from "../lib/excursion";
 import { NETWORK_LABEL } from "../lib/format";
 import { ipc, materialRefusal } from "../lib/ipc";
-import { WALLET_FILE_ACCEPT, WALLET_FILE_HINT } from "../lib/walletFiles";
+import { WALLET_FILE_ACCEPT, WALLET_FILE_HINT } from "../lib/importFiles";
 import { useAddWallet, useSetActiveNetwork, useSyncWallet } from "../state/queries";
 import { useUi } from "../state/store";
+import { sentence } from "../lib/sentence";
 
 const KIND_LABEL: Record<RecognizedKind, string> = {
   descriptor: "Output descriptor",
@@ -216,7 +217,7 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
       setParsing(false);
       // The address on screen is still the one of the network before.
       setNetwork(shownOn.current);
-      const message = materialRefusal(err);
+      const message = sentence(materialRefusal(err));
       // A refused path belongs under the fields that caused it; the
       // card above keeps the parse that did work.
       if (paths) setDerivationError(message);
@@ -258,7 +259,7 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
     try {
       meta = await addWallet.mutateAsync({ name, parsed, network });
     } catch (err) {
-      setError(materialRefusal(err));
+      setError(sentence(materialRefusal(err)));
       return;
     }
     // The wallet is in from here on: whatever follows, the dialog
@@ -554,9 +555,10 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
               variant="primary"
               disabled={name.trim().length === 0 || parsing}
               busy={addWallet.isPending}
+              busyLabel="Adding…"
               onClick={() => void submit()}
             >
-              {addWallet.isPending ? "Adding…" : "Add wallet"}
+              Add wallet
             </Button>
           </div>
         </div>

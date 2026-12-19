@@ -10,7 +10,7 @@ use gerfaut_core::backup::{
     BackupBundle, BackupOptions, BackupPreview, ImportChoices, ImportReport,
 };
 use gerfaut_core::chain::connect::ScannedBackend;
-use gerfaut_core::chain::tor::{TorRoute, TorSettings, TorStatus};
+use gerfaut_core::chain::tor::{TorActivity, TorRoute, TorSettings, TorStatus};
 use gerfaut_core::chain::{BackendCheck, BackendConfig};
 use gerfaut_core::error::CoreError;
 use gerfaut_core::input::qr::{QrProgress, QrScans};
@@ -23,7 +23,7 @@ use gerfaut_core::store::{Settings, VaultKey};
 use gerfaut_core::wallet::meta::{WalletIcon, WalletMeta};
 use gerfaut_core::wallet::policy::PolicySnapshot;
 use gerfaut_core::wallet::snapshot::{
-    AddressEntry, AddressList, SyncReport, TxDetail, UtxoInfo, WalletSnapshot,
+    AddressEntry, AddressList, SyncReport, TotalBalance, TxDetail, UtxoInfo, WalletSnapshot,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -65,8 +65,13 @@ impl CommandError {
 /// The core names its failures, and the name goes through as it is:
 /// the screens decide on it, the way the Android app does on the same
 /// name.
+///
+/// Every failure of the core reaches the window through here, so this is
+/// where the diagnostics hear of it: by its code alone, since the message
+/// can quote an address or a server.
 impl From<CoreError> for CommandError {
     fn from(error: CoreError) -> Self {
+        gerfaut_core::diagnostic::note(error.code());
         CommandError::new(error.code().as_str(), error.to_string())
     }
 }
@@ -88,7 +93,7 @@ pub(crate) struct AppState {
     /// a locked app. Set here at startup from the lock the vault holds,
     /// raised again by [`lock_app`], and taken down by one thing only:
     /// a secret the core verified.
-    pub(crate) locked: AtomicBool,
+    locked: AtomicBool,
     /// The live watch and what it posts. It runs on this side, behind
     /// the lock included: see [`live`].
     pub(crate) live: live::LiveAlerts,
@@ -100,10 +105,25 @@ impl AppState {
     /// draws it, and the settings, redacted to what the lock screen is
     /// painted with.
     pub(crate) fn unlocked(&self) -> CommandResult<()> {
-        if self.locked.load(Ordering::SeqCst) {
+        if self.is_locked() {
             return Err(CommandError::new("locked", "Gerfaut is locked."));
         }
         Ok(())
+    }
+
+    /// Whether the lock screen stands in front of the vault now.
+    pub(crate) fn is_locked(&self) -> bool {
+        self.locked.load(Ordering::SeqCst)
+    }
+
+    /// Draws the curtain.
+    pub(crate) fn lock(&self) {
+        self.locked.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes the curtain down: only for a secret the core verified.
+    pub(crate) fn unlock(&self) {
+        self.locked.store(false, Ordering::SeqCst);
     }
 }
 
@@ -276,6 +296,18 @@ fn restrict_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The line said when the data directory could not be closed to other
+/// accounts. It names the directory alone, not the path to it, which
+/// carries the account name: the line ends up in logs that get shared.
+#[cfg(unix)]
+fn data_dir_left_open(dir: &std::path::Path, error: &std::io::Error) -> String {
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("gerfaut: the data directory {name:?} stays open to other accounts: {error}")
+}
+
 /// A backup file the person picked: its name for the screen, its bytes
 /// as the base64 the core opens.
 #[derive(Debug, Clone, Serialize)]
@@ -406,6 +438,16 @@ async fn list_wallets(
     Ok(state.manager.list_wallets(network).await)
 }
 
+/// What the wallets of a network hold together, each coin once.
+#[tauri::command]
+async fn total_balance(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<TotalBalance> {
+    state.unlocked()?;
+    Ok(state.manager.total_balance(network).await?)
+}
+
 #[tauri::command]
 async fn wallet_snapshot(
     state: tauri::State<'_, AppState>,
@@ -459,6 +501,18 @@ async fn receive_addresses(
         .manager
         .receive_addresses(&id, lookahead.min(MAX_LOOKAHEAD))
         .await?)
+}
+
+/// The receive address the Receive page shows, kept revealed with every
+/// one before it: shown, it counts as handed out.
+#[tauri::command]
+async fn reveal_receive_address(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    index: u32,
+) -> CommandResult<()> {
+    state.unlocked()?;
+    Ok(state.manager.reveal_receive_address(&id, index).await?)
 }
 
 /// A sync asked for by hand. What it found is claimed and announced
@@ -587,7 +641,7 @@ async fn get_settings(state: tauri::State<'_, AppState>) -> CommandResult<Settin
 
 async fn settings_of(state: &AppState) -> Settings {
     let settings = state.manager.settings().await;
-    if state.locked.load(Ordering::SeqCst) {
+    if state.is_locked() {
         return locked_settings(settings);
     }
     settings
@@ -659,6 +713,17 @@ async fn check_backend(
 ) -> CommandResult<BackendCheck> {
     state.unlocked()?;
     Ok(state.manager.check_backend(network).await?)
+}
+
+/// Stops the test of `network`'s backend under way, which then answers
+/// cancelled: whether one was running. The backend stays saved.
+#[tauri::command]
+fn cancel_backend_check(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<bool> {
+    state.unlocked()?;
+    Ok(state.manager.cancel_backend_check(network))
 }
 
 #[tauri::command]
@@ -834,15 +899,28 @@ fn price_table() -> gerfaut_core::price::PriceTable {
 }
 
 /// The current BTC price, in the currency and from the source of the
-/// preferences. By the route the syncs take: through Tor when a backend
-/// is an onion address, and not at all when Tor is required and cannot
-/// be had. That case answers `tor`.
+/// preferences, as the screens should show it. By the route the syncs
+/// take: through Tor when a backend is an onion address, and not at all
+/// when Tor is required and cannot be had. A source that fails, or Tor
+/// missing, is in the reading, not an error: the core keeps the last
+/// quote a while and spaces its asks, so the window keeps asking at its
+/// own pace.
 #[tauri::command]
 async fn fetch_price(
     state: tauri::State<'_, AppState>,
-) -> CommandResult<gerfaut_core::price::PriceQuote> {
+) -> CommandResult<gerfaut_core::price::PriceReading> {
     state.unlocked()?;
     Ok(state.manager.fetch_price().await?)
+}
+
+/// [`fetch_price`] at a person's request, the "Try again" of the
+/// settings: the source is asked now, unless it asked to wait itself.
+#[tauri::command]
+async fn retry_price(
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<gerfaut_core::price::PriceReading> {
+    state.unlocked()?;
+    Ok(state.manager.retry_price().await?)
 }
 
 /// A BTC price series, by the same preferences and the same route as
@@ -856,12 +934,41 @@ async fn fetch_price_history(
     Ok(state.manager.fetch_price_history(range).await?)
 }
 
-/// The repository whose releases the app compares itself with.
-const RELEASES_REPO: &str = "gerfaut-wallet/gerfaut-desktop";
+/// The file of the site the app reads its latest release from.
+const RELEASES: gerfaut_core::updates::ReleaseFeed = gerfaut_core::updates::ReleaseFeed::Desktop;
 
 /// The version this build runs, the one the core compares releases with.
 fn running_version(app: &tauri::AppHandle) -> String {
     app.package_info().version.to_string()
+}
+
+/// The diagnostics the person reads, then copies into a report: built by
+/// the core from closed values. The app gives its version, which is the
+/// one the release check compares, and the language the window runs in.
+/// Sends nothing; behind the lock, nothing at all.
+#[tauri::command]
+async fn diagnostic(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    language: String,
+) -> CommandResult<gerfaut_core::diagnostic::Diagnostic> {
+    state.unlocked()?;
+    diagnostic_text(&state, running_version(&app), language).await
+}
+
+/// [`diagnostic`] without its app handle, which the tests have none of.
+/// Guarded on its own as well: the lock is asked again here.
+async fn diagnostic_text(
+    state: &AppState,
+    app_version: String,
+    language: String,
+) -> CommandResult<gerfaut_core::diagnostic::Diagnostic> {
+    state.unlocked()?;
+    let context = gerfaut_core::diagnostic::DiagnosticContext {
+        app_version,
+        language,
+    };
+    Ok(state.manager.diagnostic(&context).await)
 }
 
 /// What to say about releases, as the core decides it. Reads only.
@@ -885,7 +992,7 @@ async fn update_session(
     state.unlocked()?;
     Ok(state
         .manager
-        .update_session(RELEASES_REPO, &running_version(&app))
+        .update_session(RELEASES, &running_version(&app))
         .await)
 }
 
@@ -901,7 +1008,7 @@ async fn check_update(
     state.unlocked()?;
     Ok(state
         .manager
-        .check_update(RELEASES_REPO, &running_version(&app))
+        .check_update(RELEASES, &running_version(&app))
         .await?)
 }
 
@@ -930,6 +1037,14 @@ async fn set_update_automatic(
 async fn tor_status(state: tauri::State<'_, AppState>) -> CommandResult<TorStatus> {
     state.unlocked()?;
     Ok(state.manager.tor_status().await)
+}
+
+/// Whether the connections of the active network go through Tor right
+/// now, for the sidebar. Starts nothing.
+#[tauri::command]
+async fn tor_activity(state: tauri::State<'_, AppState>) -> CommandResult<TorActivity> {
+    state.unlocked()?;
+    Ok(state.manager.tor_activity().await)
 }
 
 #[tauri::command]
@@ -992,7 +1107,7 @@ async fn verify_app_lock(
 async fn verify_lock(state: &AppState, secret: &str) -> CommandResult<LockVerdict> {
     let verdict = state.manager.verify_app_lock(secret).await?;
     if verdict.unlocked {
-        state.locked.store(false, Ordering::SeqCst);
+        state.unlock();
     }
     Ok(verdict)
 }
@@ -1009,7 +1124,7 @@ async fn lock_app(state: tauri::State<'_, AppState>) -> CommandResult<()> {
 
 async fn lock_vault(state: &AppState) -> CommandResult<()> {
     if state.manager.app_lock().await.is_some() {
-        state.locked.store(true, Ordering::SeqCst);
+        state.lock();
     }
     Ok(())
 }
@@ -1074,6 +1189,25 @@ async fn pick_backup_file(
     read_picked_backup(&state, &path).map(Some)
 }
 
+/// Opens `path` for reading when it is a regular file, and answers
+/// `None` for anything else: a pipe, a socket, a device. On Unix it is
+/// opened without waiting on a pipe, and judged on the file opened
+/// rather than on the name, which could change in between.
+fn open_regular_file(path: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(file))
+}
+
 /// Reads the file an open dialog settled on, if the app is still open:
 /// the lock may have fallen while the dialog was up, and what the file
 /// holds is not handed to a renderer behind the curtain.
@@ -1085,8 +1219,14 @@ fn read_picked_backup(state: &AppState, path: &std::path::Path) -> CommandResult
         |e: std::io::Error| internal(format!("could not read {}: {e}", path.display()));
     let limit = gerfaut_core::backup::MAX_BACKUP_TEXT;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    open_regular_file(path)
         .map_err(unreadable)?
+        .ok_or_else(|| {
+            CommandError::new(
+                "invalid_input",
+                "only a file can be read as a Gerfaut backup",
+            )
+        })?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
@@ -1235,10 +1375,7 @@ fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
     // vault key is not: it lives in the credential store.
     #[cfg(unix)]
     if let Err(error) = restrict_data_dir(&data_dir) {
-        eprintln!(
-            "gerfaut: the data directory {} stays open to other accounts: {error}",
-            data_dir.display()
-        );
+        eprintln!("{}", data_dir_left_open(&data_dir, &error));
     }
     let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
     let manager = WalletManager::open(&data_dir, key)?;
@@ -1453,11 +1590,13 @@ pub fn run() {
             close_qr_scan,
             add_wallet,
             list_wallets,
+            total_balance,
             wallet_snapshot,
             tx_detail,
             utxos,
             wallet_policy,
             receive_addresses,
+            reveal_receive_address,
             address_list,
             export_transactions_csv,
             public_servers,
@@ -1480,6 +1619,7 @@ pub fn run() {
             set_active_network,
             set_backend,
             check_backend,
+            cancel_backend_check,
             set_gap_limit,
             inspect_certificate,
             set_backend_trusting,
@@ -1489,9 +1629,11 @@ pub fn run() {
             open_link,
             price_table,
             fetch_price,
+            retry_price,
             fetch_price_history,
             check_update,
             update_status,
+            diagnostic,
             update_session,
             dismiss_update,
             set_update_automatic,
@@ -1506,6 +1648,7 @@ pub fn run() {
             preview_backup,
             import_backup,
             tor_status,
+            tor_activity,
             set_tor_settings,
             tor_connect,
             live::live_status,
@@ -1634,6 +1777,18 @@ mod tests {
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
         super::restrict_data_dir(&data).unwrap();
         assert_eq!(mode(&data), 0o700);
+    }
+
+    /// The line about a directory left open names the directory, not
+    /// the path to it, which carries the account name.
+    #[cfg(unix)]
+    #[test]
+    fn a_data_dir_left_open_is_named_without_its_path() {
+        let dir = std::path::Path::new("/home/someone/.local/share/com.example.gerfaut");
+        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let line = super::data_dir_left_open(dir, &error);
+        assert!(line.contains("\"com.example.gerfaut\""), "{line}");
+        assert!(!line.contains("someone"), "{line}");
     }
 
     /// A data directory that does not exist yet is made closed to
@@ -2137,6 +2292,65 @@ mod tests {
         assert_eq!(backup.data, data_encoding::BASE64.encode(b"sealed"));
     }
 
+    /// A pipe picked in the dialog is refused at once, without waiting
+    /// for something to write into it.
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_pipe_is_refused_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = WalletManager::open(dir.path(), VaultKey::Raw([9u8; 32])).unwrap();
+        let state = AppState {
+            manager,
+            locked: AtomicBool::new(false),
+            live: crate::live::LiveAlerts::default(),
+        };
+        let files = tempfile::tempdir().unwrap();
+        let pipe = files.path().join("backup.gerfaut");
+        let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+        let (sender, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(super::read_picked_backup(&state, &pipe).map(|_| ()));
+        });
+        let refused = answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the read waited on the pipe")
+            .unwrap_err();
+        assert_eq!(refused.kind, "invalid_input");
+    }
+
+    /// Behind the lock the clipboard is not even opened; open again,
+    /// the copy goes through to it.
+    #[test]
+    fn a_sensitive_copy_waits_for_the_lock_to_open() {
+        use crate::clipboard::{SensitiveClipboard, copy_while_unlocked};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (state, runtime) = locked_state(dir.path());
+        let opened = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = opened.clone();
+        let clipboard = SensitiveClipboard::opening(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Err("no clipboard here".into())
+        });
+
+        let refused = copy_while_unlocked(&state, &clipboard, "wpkh(...)").unwrap_err();
+        assert_eq!(refused.kind, "locked");
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+
+        assert!(
+            runtime
+                .block_on(super::verify_lock(&state, "246813"))
+                .unwrap()
+                .unlocked
+        );
+        let failed = copy_while_unlocked(&state, &clipboard, "wpkh(...)").unwrap_err();
+        assert_ne!(failed.kind, "locked");
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+    }
+
     /// Shutting a vault with no lock on it would leave no secret to
     /// come back with: the window would have to be closed.
     #[test]
@@ -2152,6 +2366,249 @@ mod tests {
 
         runtime.block_on(super::lock_vault(&state)).unwrap();
         assert!(state.unlocked().is_ok());
+    }
+
+    // --- the diagnostics --------------------------------------------
+    //
+    // What the person copies into a public report. The core builds it
+    // from closed values; these hold the desktop's half: what goes in
+    // through the bridge, the failures that reach it through
+    // `CommandError`, and the lock in front of it.
+
+    const DIAG_XPUB: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+    const DIAG_XPUB_B: &str = "xpub68Gmy5EdvgibQVfPdqkBBCHxA5htiqg55crXYuXoQRKfDBFA1WEjWgP6LHhwBZeNK1VTsfTFUHCdrfp1bgwQ9xv5ski8PX9rL2dZXvgGDnw";
+    const DIAG_XPUB_C: &str = "xpub6ASuArnXKPbfEwhqN6e3mwBcDTgzisQN1wXN9BJcM47sSikHjJf3UFHKkNAWbWMiGj7Wf5uMash7SyYq527Hqck2AxYysAA7xmALppuCkwQ";
+    const DIAG_ADDRESS: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    const DIAG_TXID: &str = "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b";
+    /// An onion host of the right length, every letter of it a secret.
+    const DIAG_ONION: &str = "qzv6lrdk2mnyh4wecbt7jxpsfa5gu3oiqzv6lrdk2mnyh4wecbt7jxps.onion";
+    const DIAG_PORT: &str = "50002";
+
+    /// A loopback port nothing listens on: a system Tor that never
+    /// answers, so nothing is reached.
+    fn closed_port() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        address
+    }
+
+    /// Fails when the text holds any secret, or any eight characters in
+    /// a row of one: a truncated key is still a key.
+    fn assert_none_of(secrets: &[String], text: &str) {
+        for secret in secrets {
+            let chars: Vec<char> = secret.chars().collect();
+            let width = chars.len().min(8);
+            for window in chars.windows(width) {
+                let piece: String = window.iter().collect();
+                assert!(
+                    !text.contains(&piece),
+                    "{piece:?}, from {secret:?}, is in the diagnostics:\n{text}"
+                );
+            }
+        }
+    }
+
+    /// An open vault on mainnet that holds nothing but secrets: a
+    /// single-key wallet, a multisig and an address under telling names,
+    /// an onion node of one's own, a system Tor at an address nothing
+    /// answers, and failures that quote all of it, each gone through
+    /// the conversion every command's failure takes.
+    #[test]
+    fn nothing_of_the_vault_reaches_the_diagnostics() {
+        use gerfaut_core::chain::BackendConfig;
+        use gerfaut_core::chain::tor::{TorMode, TorSettings};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = WalletManager::open(dir.path(), VaultKey::Raw([9u8; 32])).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let state = AppState {
+            manager,
+            locked: AtomicBool::new(false),
+            live: crate::live::LiveAlerts::default(),
+        };
+        let manager = &state.manager;
+        runtime
+            .block_on(manager.set_active_network(Network::Mainnet))
+            .unwrap();
+
+        let single = format!("wpkh({DIAG_XPUB}/<0;1>/*)");
+        let multisig =
+            format!("wsh(sortedmulti(2,{DIAG_XPUB}/0/*,{DIAG_XPUB_B}/0/*,{DIAG_XPUB_C}/0/*))");
+        let names = [
+            "Grandma's stash",
+            "Qx7 cold storage vault",
+            "Rent from Bobby",
+        ];
+        let mut ids = Vec::new();
+        for (name, input) in [
+            (names[0], single.as_str()),
+            (names[1], multisig.as_str()),
+            (names[2], DIAG_ADDRESS),
+        ] {
+            let parsed = gerfaut_core::input::parse_input(input).unwrap();
+            let wallet = runtime
+                .block_on(manager.add_wallet(name, &parsed, Network::Mainnet))
+                .unwrap();
+            ids.push(wallet.id);
+        }
+        let proxy = closed_port();
+        runtime
+            .block_on(manager.set_tor_settings(TorSettings {
+                mode: TorMode::System,
+                socks_proxy: Some(proxy.clone()),
+            }))
+            .unwrap();
+        let server = format!("ssl://{DIAG_ONION}:{DIAG_PORT}");
+        runtime
+            .block_on(manager.set_backend(
+                Network::Mainnet,
+                BackendConfig::CustomElectrum {
+                    url: server.clone(),
+                    own_node: true,
+                },
+            ))
+            .unwrap();
+
+        // Failures that quote what they were about, as the core's do,
+        // through the one door every command's failure takes.
+        let failures = [
+            CoreError::Sync {
+                backend: server.clone(),
+                detail: format!("{DIAG_ADDRESS} {DIAG_TXID} unknown to {DIAG_ONION}"),
+            },
+            CoreError::Tor(format!("no proxy answers at {proxy}")),
+            CoreError::DuplicateWallet(names[0].to_owned()),
+            CoreError::InvalidInput {
+                kind: "descriptor",
+                detail: format!("{multisig} is not {single}"),
+            },
+            CoreError::Broadcast {
+                backend: DIAG_ONION.to_owned(),
+                detail: format!("{DIAG_TXID} pays 21000000 sats to {DIAG_ADDRESS}"),
+            },
+        ];
+        for failure in failures {
+            let _ = CommandError::from(failure);
+        }
+        // And a sync that fails for real, behind the onion and the
+        // proxy nothing answers at.
+        let synced = runtime.block_on(manager.sync_wallet(&ids[0]));
+        assert!(synced.is_err(), "nothing answers, so the sync fails");
+        let _ = synced.map_err(CommandError::from);
+
+        let text = runtime
+            .block_on(super::diagnostic_text(
+                &state,
+                "0.1.0".to_owned(),
+                "fr-FR".to_owned(),
+            ))
+            .unwrap()
+            .text;
+
+        let mut secrets: Vec<String> = vec![
+            DIAG_XPUB.into(),
+            DIAG_XPUB_B.into(),
+            DIAG_XPUB_C.into(),
+            single,
+            multisig,
+            DIAG_ADDRESS.into(),
+            DIAG_TXID.into(),
+            DIAG_ONION.into(),
+            format!(":{DIAG_PORT}"),
+            server,
+            proxy,
+            "21000000".into(),
+            "fr-FR".into(),
+            dir.path().display().to_string(),
+        ];
+        secrets.extend(names.iter().map(|name| name.to_string()));
+        secrets.extend(ids);
+        // The messages are made of the secrets above and of words the
+        // lines share ("sync failed"): their own words are checked.
+        secrets.extend(
+            [
+                "unknown to",
+                "no proxy answers",
+                "already exists",
+                "is not wpkh",
+                "refused the",
+            ]
+            .map(str::to_owned),
+        );
+        if let Some(user) = std::env::var("USER").ok().filter(|user| user.len() >= 4) {
+            secrets.push(user);
+        }
+        assert_none_of(&secrets, &text);
+
+        // What it does say, the desktop's part of it.
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Gerfaut diagnostics");
+        assert!(lines.contains(&"App: 0.1.0 (desktop)"), "{text}");
+        assert!(lines.contains(&"Language: fr"), "{text}");
+        assert!(lines.contains(&"Network: mainnet"), "{text}");
+        assert!(lines.contains(&"Connection: own node (Electrum)"), "{text}");
+        assert!(lines.contains(&"Wallets: 3"), "{text}");
+    }
+
+    /// Behind the lock the diagnostics answer nothing: not even a count
+    /// of wallets says more than the lock screen.
+    #[test]
+    fn the_diagnostics_answer_nothing_behind_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, runtime) = locked_state(dir.path());
+        let diagnostic =
+            || runtime.block_on(super::diagnostic_text(&state, "0.1.0".into(), "en".into()));
+
+        assert_eq!(diagnostic().unwrap_err().kind, "locked");
+
+        assert!(
+            runtime
+                .block_on(super::verify_lock(&state, "246813"))
+                .unwrap()
+                .unlocked
+        );
+        assert!(
+            diagnostic()
+                .unwrap()
+                .text
+                .starts_with("Gerfaut diagnostics\n")
+        );
+    }
+
+    /// A failure on its way to the window leaves its code for the
+    /// diagnostics, and its code only.
+    #[test]
+    fn a_failure_on_its_way_to_the_window_is_noted_by_its_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = WalletManager::open(dir.path(), VaultKey::Raw([9u8; 32])).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let state = AppState {
+            manager,
+            locked: AtomicBool::new(false),
+            live: crate::live::LiveAlerts::default(),
+        };
+        let failure = CoreError::NewerBackup("Tahiti backup of Ophelia".to_owned());
+        let code = failure.code();
+        let error = CommandError::from(failure);
+        assert_eq!(error.kind, "newer_format");
+
+        let text = runtime
+            .block_on(super::diagnostic_text(&state, "0.1.0".into(), "en".into()))
+            .unwrap()
+            .text;
+        let noted = format!(
+            "{}/{}, ",
+            gerfaut_core::diagnostic::category(code),
+            code.as_str()
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("Error ") && line.contains(&noted)),
+            "{noted:?} is not among the recent errors:\n{text}"
+        );
+        assert!(!text.contains("Tahiti"), "{text}");
+        assert!(!text.contains("Ophelia"), "{text}");
     }
 
     /// Behind the lock the settings answer the theme and the kind of

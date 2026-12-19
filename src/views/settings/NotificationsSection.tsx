@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { Button } from "../../components/Button";
 import { Notice } from "../../components/Notice";
-import { ipc, isCommandError } from "../../lib/ipc";
+import { ipc, plainMessage } from "../../lib/ipc";
 import type { LeftOut, Settings, WatchState, WatchStatus } from "../../lib/ipc";
 import {
   LIVE_NO_WALLET_LINE,
@@ -13,11 +13,13 @@ import {
   liveStatusLine,
   shortOfRoomWords,
   useLiveStatus,
+  isOverTor,
   usesAutomaticBackend,
 } from "../../state/live";
 import { useWallets } from "../../state/queries";
 import { useUi } from "../../state/store";
 import { SaveFailure, SectionCard, SettingRow, Toggle } from "./primitives";
+import { sentence } from "../../lib/sentence";
 
 /** What the live watch leaves to the syncs when it is short of room, and
     the way out: a node of one's own, where it follows ten times more,
@@ -86,7 +88,7 @@ export function NotificationsSection({
       await ipc.sendTestNotification();
       setTest({ ok: true });
     } catch (error) {
-      setTest({ ok: false, message: isCommandError(error) ? error.message : String(error) });
+      setTest({ ok: false, message: plainMessage(error) });
     } finally {
       setTesting(false);
     }
@@ -101,10 +103,11 @@ export function NotificationsSection({
   const noWallet = notifyNewTx && off && wallets.data?.length === 0;
   const starting = notifyNewTx && turningOn && off && !noWallet;
   const automatic = usesAutomaticBackend(settings.backends, settings.active_network);
+  const overTor = isOverTor(settings.backends[settings.active_network]);
   const leftOut = leftOutOf(status);
 
   return (
-    <SectionCard icon={<Bell size={18} strokeWidth={1.5} />} title="Notifications">
+    <SectionCard icon={<Bell size={20} strokeWidth={1.5} />} title="Notifications">
       <div className="flex flex-col gap-4">
         <div>
           <SettingRow
@@ -148,7 +151,7 @@ export function NotificationsSection({
             </span>
           </p>
           {notifyNewTx && status?.state === "reconnecting" && status.detail && (
-            <p className="mt-1 break-words font-ui text-xs text-muted">{status.detail}</p>
+            <p className="mt-1 break-words font-ui text-xs text-muted">{sentence(status.detail)}</p>
           )}
           {notifyNewTx && status && leftOut && (
             <ShortOfRoomNote status={status} leftOut={leftOut} />
@@ -156,8 +159,12 @@ export function NotificationsSection({
           <p className="mt-1.5 max-w-md text-pretty font-ui text-xs text-muted">
             While this is on, Gerfaut keeps one connection open to your backend, which learns
             what a sync already tells it and how long Gerfaut stays connected.
+            {/* Through Tor, only mainnet's operators publish an Electrum
+                .onion: elsewhere Live keeps to the rotation's Esplora. */}
             {automatic &&
-              " With the Automatic backend, that is an Electrum server of an operator already in the rotation."}
+              (overTor && settings.active_network !== "mainnet"
+                ? " With the Automatic backend, that is a server already in the rotation, at its .onion address."
+                : ` With the Automatic backend, that is an Electrum server of an operator already in the rotation${overTor ? ", at its .onion address" : ""}.`)}
           </p>
         </div>
 

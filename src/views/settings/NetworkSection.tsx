@@ -21,7 +21,7 @@ export function NetworkSection({ settings }: { settings: Settings }) {
 
   return (
     <>
-      <SectionCard icon={<Globe size={18} strokeWidth={1.5} />} title="Network">
+      <SectionCard icon={<Globe size={20} strokeWidth={1.5} />} title="Network">
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {NETWORKS.map((option) => {
             const selected = network === option.value;
@@ -40,7 +40,7 @@ export function NetworkSection({ settings }: { settings: Settings }) {
                   }
                 }}
                 className={clsx(
-                  "cursor-pointer rounded-md border p-3 text-left transition-colors duration-150",
+                  "cursor-pointer rounded-md border p-3 text-left transition-colors",
                   selected
                     ? "border-primary bg-sunken"
                     : "border-border hover:bg-sunken/60",
@@ -56,7 +56,7 @@ export function NetworkSection({ settings }: { settings: Settings }) {
                     {option.label}
                   </span>
                   {selected && (
-                    <Check size={15} strokeWidth={2} aria-hidden className="text-primary" />
+                    <Check size={16} strokeWidth={2} aria-hidden className="text-primary" />
                   )}
                 </span>
                 <span className="mt-0.5 block font-ui text-xs text-muted">

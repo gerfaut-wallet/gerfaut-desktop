@@ -3,13 +3,14 @@ import { useState } from "react";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import type { AppLock, LockKind } from "../../lib/ipc";
-import { isCommandError } from "../../lib/ipc";
+import { plainMessage } from "../../lib/ipc";
 import { LOCK_DELAYS, useLockDelay, useSetLockDelay } from "../../state/autoLock";
 import type { LockDelay } from "../../state/autoLock";
 import { useLock } from "../../state/lock";
 import { useClearAppLock, useSetAppLock } from "../../state/queries";
 import { useUi } from "../../state/store";
 import { FieldLabel, SaveFailure, SectionCard, Segmented, SettingRow, Toggle } from "./primitives";
+import { sentence } from "../../lib/sentence";
 
 /** A secret field, hidden as it is typed. `problem` names the line
     that says what is wrong with it, read out with the field. */
@@ -110,7 +111,7 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
       showToast(dialog === "change" ? "Setting saved" : "App lock on");
       close();
     } catch (error) {
-      setProblem(isCommandError(error) ? error.message : String(error));
+      setProblem(sentence(plainMessage(error)));
     }
   };
 
@@ -120,12 +121,12 @@ export function SecuritySection({ lock }: { lock: AppLock | null }) {
       showToast("App lock off");
       close();
     } catch (error) {
-      setProblem(isCommandError(error) ? error.message : String(error));
+      setProblem(sentence(plainMessage(error)));
     }
   };
 
   return (
-    <SectionCard icon={<Lock size={18} strokeWidth={1.5} />} title="Security">
+    <SectionCard icon={<Lock size={20} strokeWidth={1.5} />} title="Security">
       <div className="flex flex-col gap-4">
         <SettingRow
           title="App lock"

@@ -1,3 +1,4 @@
+import { SpinIcon } from "../components/SpinIcon";
 import {
   AlertTriangle,
   Ban,
@@ -21,7 +22,7 @@ import {
   Wallet as WalletIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { clsx } from "clsx";
 import { AddressChip } from "../components/AddressChip";
@@ -49,10 +50,11 @@ import {
   FALSE_PROOF,
   PRIVATE_KEY_NOT_A_TRANSACTION,
   errorMessage,
-  isCommandError,
   isFalseProof,
+  isKind,
 } from "../lib/ipc";
 import { openFilePicker } from "../lib/excursion";
+import { TRANSACTION_FILE_ACCEPT, TRANSACTION_FILE_HINT } from "../lib/importFiles";
 import { explorerTxUrl } from "../lib/explorer";
 import {
   MASKED,
@@ -80,6 +82,7 @@ import {
   stepBroadcast,
 } from "../state/broadcast";
 import type { SettledCheck, StatusCheck } from "../state/broadcast";
+import { sentence } from "../lib/sentence";
 
 /** PSBT file magic, BIP-174: a binary file that starts with it is
     passed to the core as hex, like any other bytes. */
@@ -219,12 +222,11 @@ export function BroadcastView({ network }: { network: Network }) {
     ? null
     : refusal.kind === "file"
       ? { headline: refusal.message }
-      : isCommandError(refusal.error) &&
-          (refusal.error.kind === "invalid_input" || refusal.error.kind === "too_many_parts")
-        ? { headline: UNREADABLE_TRANSACTION, detail: refusal.error.message }
-        : isCommandError(refusal.error) && refusal.error.kind === "private_material"
+      : isKind(refusal.error, "invalid_input") || isKind(refusal.error, "too_many_parts")
+        ? { headline: UNREADABLE_TRANSACTION, detail: sentence(refusal.error.message) }
+        : isKind(refusal.error, "private_material")
           ? { headline: PRIVATE_KEY_NOT_A_TRANSACTION }
-          : { headline: errorMessage(refusal.error) };
+          : { headline: sentence(errorMessage(refusal.error)) };
   const broadcastError =
     flow.phase === "ready" && flow.refusal ? errorMessage(flow.refusal) : null;
   /** What the transaction does, once the core has read it. */
@@ -258,7 +260,7 @@ export function BroadcastView({ network }: { network: Network }) {
             {/* A node that says no risks neither funds nor privacy —
                 but nothing else on the page says the send failed. */}
             {broadcastError && (
-              <Notice tone="info" role="alert">
+              <Notice tone="info" role="alert" className="animate-swap">
                 <span className="font-medium">The network refused this transaction.</span>
                 <span className="selectable mt-0.5 block break-words font-data text-xs text-muted">
                   {broadcastError}
@@ -274,9 +276,10 @@ export function BroadcastView({ network }: { network: Network }) {
                 icon={Radio}
                 disabled={!sendable(read)}
                 busy={flow.phase === "sending"}
+                busyLabel="Broadcasting…"
                 onClick={() => setConfirmOpen(true)}
               >
-                {flow.phase === "sending" ? "Broadcasting…" : "Broadcast"}
+                Broadcast
               </Button>
             </div>
           </>
@@ -320,7 +323,7 @@ export function BroadcastView({ network }: { network: Network }) {
       <input
         ref={fileRef}
         type="file"
-        accept=".psbt,.txn,.tx,.txt,.hex,text/plain,application/octet-stream"
+        accept={TRANSACTION_FILE_ACCEPT}
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -380,6 +383,7 @@ function InputCard({
   busy: boolean;
   error: InputRefusal | null;
 }) {
+  const fileHintId = useId();
   return (
     <div className="rounded-lg border border-border bg-surface p-6">
       <label
@@ -426,7 +430,12 @@ function InputCard({
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={onImport} icon={FileUp}>
+          <Button
+            variant="secondary"
+            onClick={onImport}
+            icon={FileUp}
+            aria-describedby={fileHintId}
+          >
             Import a file
           </Button>
           <Button variant="secondary" onClick={onScan} icon={ScanLine}>
@@ -437,11 +446,17 @@ function InputCard({
           variant="primary"
           disabled={raw.trim().length === 0}
           busy={busy}
+          busyLabel="Reading…"
           onClick={onDecode}
         >
-          {busy ? "Reading…" : "Preview"}
+          Preview
         </Button>
       </div>
+      {/* Said before the picker opens, in sight: a tooltip would wait
+          for a hover a keyboard never makes. */}
+      <p id={fileHintId} className="mt-2 font-ui text-xs text-muted">
+        {TRANSACTION_FILE_HINT}
+      </p>
     </div>
   );
 }
@@ -1052,12 +1067,7 @@ function StatusCard({
             onClick={() => (watching ? void status.refetch() : setWatching(true))}
             aria-label="Check status"
           >
-            <RefreshCw
-              size={14}
-              strokeWidth={1.5}
-              aria-hidden
-              className={status.isFetching ? "motion-safe:animate-spin" : undefined}
-            />
+            <SpinIcon icon={RefreshCw} active={status.isFetching} size={14} />
             {watching ? "Refresh" : "Check"}
           </Button>
         </div>
@@ -1088,7 +1098,7 @@ function StatusCard({
       {/* Amber, as the link nothing opened below it: nothing on chain
           moves and no privacy is spent, the record simply stays. */}
       {forgetFailed && (
-        <Notice tone="info" role="alert" className="mt-2">
+        <Notice tone="info" role="alert" className="mt-2 animate-swap">
           Could not forget this broadcast. Try again.
         </Notice>
       )}

@@ -152,8 +152,9 @@ const PREVIEW: BackupPreview = {
       refused: null,
     },
   ],
-  backends: [{ network: "signet", backend: "mempool.space" }],
+  backends: [{ network: "signet", backend: "mempool.space", cleartext: false }],
   electrum_hosts: ["electrum.example.org:51002"],
+  gap_limit: 20,
 };
 
 function renderModal(node: React.ReactNode) {
@@ -495,6 +496,34 @@ describe("restoring a backup", () => {
     expect(screen.getByRole("button", { name: /open backup/i })).toBeDisabled();
   });
 
+  it("holds the password while the backup is being opened with it", async () => {
+    let answer: (error: unknown) => void = () => {};
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return new Promise((_, reject) => {
+            answer = reject;
+          });
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    await waitFor(() => expect(screen.getByLabelText("Password")).toBeDisabled());
+    answer({ kind: "wrong_key", message: "vault decryption failed: wrong key or corrupted file" });
+    await screen.findByText("Wrong password, or the file is damaged.");
+    expect(screen.getByLabelText("Password")).toBeEnabled();
+  });
+
   it("says a file that is not a backup is not one", async () => {
     // A picture, a vault, a QR code of something else: the password is
     // not in question, and saying it is would send someone retyping a
@@ -752,6 +781,43 @@ describe("restoring a backup", () => {
     expect(screen.getByText("Signet")).toBeInTheDocument();
     expect(screen.getByText("Pinned certificate")).toBeInTheDocument();
     expect(screen.getByText("electrum.example.org:51002")).toBeInTheDocument();
+    expect(screen.queryByText(/in the clear/)).not.toBeInTheDocument();
+  });
+
+  it("says which server would be read in the clear, and the gap limit it would set", async () => {
+    // The host alone reads the same over TCP and over TLS, and the box
+    // also replaces the gap limit: both are part of what is agreed to.
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return {
+            ...PREVIEW,
+            backends: [
+              { network: "mainnet", backend: "node.example", cleartext: false },
+              { network: "signet", backend: "umbrel.local", cleartext: true },
+            ],
+            gap_limit: 500,
+          };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText("Savings");
+
+    const signet = screen.getByText("umbrel.local").closest("dd")!;
+    expect(signet).toHaveTextContent("umbrel.local · in the clear");
+    expect(screen.getByText("node.example").closest("dd")).not.toHaveTextContent(/in the clear/);
+    expect(screen.getByText(/reached without TLS/)).toBeInTheDocument();
+    expect(screen.getByText("Gap limit").nextSibling).toHaveTextContent("500");
   });
 
   /** A wallet the core would refuse, two descriptors of two wallets

@@ -58,6 +58,10 @@ interface UiState {
   fiatSource: PriceSource;
   /** Range of the overview price widget, shared by every wallet. */
   priceRange: PriceRange;
+  /** Receive lists only the addresses never seen on chain, in every
+      wallet. Off unless the vault holds "1": an install from before
+      the switch starts with every address shown. */
+  receiveUnusedOnly: boolean;
   /** External explorer warning acknowledged: skip the dialog when set. */
   explorerAck: boolean;
   /** Live alerts: a notification when a transaction shows up and when
@@ -96,6 +100,7 @@ interface UiState {
   setFiatCurrency: (currency: FiatCurrency) => void;
   setFiatSource: (source: PriceSource) => void;
   setPriceRange: (range: PriceRange) => void;
+  setReceiveUnusedOnly: (on: boolean) => void;
   setExplorerAck: (acknowledged: boolean) => void;
   /** Rejects, and puts the switch back, when the vault refuses: the
       Rust side starts the watch on what the vault holds, so a switch
@@ -182,6 +187,9 @@ function setPair(change: PreferencesChange, set: (state: Partial<UiState>) => vo
   );
 }
 
+/** The key Receive's "Unused addresses only" is kept under. */
+const RECEIVE_UNUSED_ONLY = "receive.unused_only";
+
 /** Writes a preference of this app alone, and lets a refusal go: what
     it changes is already on screen for this session. Only the next
     launch misses it. */
@@ -208,6 +216,7 @@ export const useUi = create<UiState>((set, get) => ({
   ...fromPreferences(UNTIL_THE_VAULT_ANSWERS),
   theme: "light",
   priceRange: "month",
+  receiveUnusedOnly: false,
   tour: "closed",
   tourDismissed: false,
   toast: null,
@@ -266,6 +275,10 @@ export const useUi = create<UiState>((set, get) => ({
     set({ priceRange });
     persist("home.price_range", priceRange);
   },
+  setReceiveUnusedOnly: (receiveUnusedOnly) => {
+    set({ receiveUnusedOnly });
+    persist(RECEIVE_UNUSED_ONLY, receiveUnusedOnly ? "1" : "0");
+  },
   setExplorerAck: (explorerAck) => {
     set({ explorerAck });
     persistShared({ explorer_ack: explorerAck });
@@ -304,6 +317,7 @@ export const useUi = create<UiState>((set, get) => ({
       )
         ? (prefs["home.price_range"] as PriceRange)
         : "month",
+      receiveUnusedOnly: prefs[RECEIVE_UNUSED_ONLY] === "1",
     });
     applyTheme(theme);
   },
@@ -329,5 +343,14 @@ export function applyTheme(theme: ThemePref) {
     (theme === "system" &&
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const root = document.documentElement;
+  const next = dark ? "dark" : "light";
+  if (root.dataset.theme === next) return;
+  // Every transition is cut for the frame of the switch (tokens.css),
+  // or each colour would leave at its own pace. The style is computed
+  // once with the new theme before the cut is lifted on the next frame.
+  root.classList.add("theme-switching");
+  root.dataset.theme = next;
+  void getComputedStyle(root).color;
+  requestAnimationFrame(() => root.classList.remove("theme-switching"));
 }

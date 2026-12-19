@@ -1,23 +1,32 @@
-import { Compass, FlaskConical, Info, MessageSquareWarning, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  ClipboardList,
+  Compass,
+  FlaskConical,
+  Info,
+  MessageSquareWarning,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/Button";
 import { OpenFailure, useOpenExternal } from "../../components/ExternalLink";
 import { Pill } from "../../components/StatusPill";
-import { isCommandError } from "../../lib/ipc";
+import { isKind } from "../../lib/ipc";
 import { useCheckUpdate } from "../../state/queries";
 import { useUi } from "../../state/store";
 import { RELEASES_URL, useUpdate } from "../../state/update";
+import { DiagnosticsDialog } from "./DiagnosticsDialog";
 import { SectionCard, SettingRow, Toggle } from "./primitives";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.1.1";
 
 /** Every 0.x version is a public beta; the label goes away by itself at
     1.0.0. */
 export const BETA = APP_VERSION.startsWith("0.");
 
-/** Where a problem is reported: the issues of this repository, the one
-    other address the About card opens. */
-export const ISSUES_URL = "https://github.com/gerfaut-wallet/gerfaut-desktop/issues";
+/** Where a problem is reported: the site sends it on to the issues of
+    this repository. An installed app keeps this address. */
+export const ISSUES_URL = "https://gerfaut-wallet.com/issues/desktop";
 
 /** What Gerfaut sends and to whom, on the site. */
 export const PRIVACY_URL = "https://gerfaut-wallet.com/privacy";
@@ -26,16 +35,17 @@ export const PRIVACY_URL = "https://gerfaut-wallet.com/privacy";
 
     Every 0.x version is a public beta: the card says so next to the
     version, with one line on what that asks of you and a button to
-    report a problem. Both go away by themselves at 1.0.0.
+    report a problem. Both go away by themselves at 1.0.0; the
+    diagnostics beside them stay.
 
     A newer release already known, from the daily check or from an
     earlier press of the button, is offered as soon as the card opens:
     this is where the update notice sends people. Which release that is
-    comes from the core. The download button opens the releases page
+    comes from the core. The download button opens the download page
     this app names itself, never an address the network answered.
 
-    The check takes the route the syncs take, so with an onion backend
-    it goes through Tor. When Tor cannot be had nothing is sent, and one
+    The check takes the route the syncs take, so with a backend through
+    Tor (an onion, or Automatic through Tor) it goes through Tor. When Tor cannot be had nothing is sent, and one
     quiet line says so. */
 export function AboutSection() {
   const check = useCheckUpdate();
@@ -48,6 +58,7 @@ export function AboutSection() {
   const heading = useRef<HTMLHeadingElement>(null);
   const torUnavailable = useUpdate((state) => state.status?.tor_unavailable ?? false);
   const link = useOpenExternal();
+  const [diagnostics, setDiagnostics] = useState(false);
 
   // A status the window could not read at startup is asked again
   // here, where the switch needs it.
@@ -65,7 +76,7 @@ export function AboutSection() {
 
   return (
     <SectionCard
-      icon={<Info size={18} strokeWidth={1.5} />}
+      icon={<Info size={20} strokeWidth={1.5} />}
       title="About"
       headingRef={heading}
     >
@@ -88,7 +99,7 @@ export function AboutSection() {
               {available
                 ? `Gerfaut ${available} is available.`
                 : result === "failed"
-                  ? "Could not reach the release page."
+                  ? "Could not check for updates."
                   : result === "current"
                     ? "You are up to date."
                     : ""}
@@ -103,6 +114,7 @@ export function AboutSection() {
               variant={available ? "secondary" : "primary"}
               icon={RefreshCw}
               busy={check.isPending}
+              busyLabel="Checking…"
               onClick={() =>
                 check.mutate(undefined, {
                   onSuccess: (status) => {
@@ -112,7 +124,7 @@ export function AboutSection() {
                     setResult("current");
                   },
                   onError: (error) => {
-                    const tor = isCommandError(error) && error.kind === "tor";
+                    const tor = isKind(error, "tor");
                     setResult(tor ? null : "failed");
                     // Whether Tor stood in the way is the core's to say.
                     void useUpdate.getState().load();
@@ -120,26 +132,36 @@ export function AboutSection() {
                 })
               }
             >
-              {check.isPending ? "Checking…" : "Check for updates"}
+              Check for updates
             </Button>
           </span>
         </div>
-        {BETA && (
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        {/* The diagnostics stay past the beta; the line and the report
+            button go with it. */}
+        <div className={`flex flex-wrap items-center gap-x-6 gap-y-2 ${BETA ? "justify-between" : "justify-end"}`}>
+          {BETA && (
             <p className="min-w-0 max-w-md font-ui text-xs text-muted">
               This is a public beta. Check addresses and amounts on your signing device, and report
               anything that looks wrong.
             </p>
-            <Button variant="primary" onClick={() => void link.open(ISSUES_URL)} icon={MessageSquareWarning}>
-              Report a problem
+          )}
+          <span className="flex flex-wrap items-center gap-3">
+            {BETA && (
+              <Button variant="primary" onClick={() => void link.open(ISSUES_URL)} icon={MessageSquareWarning}>
+                Report a problem
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setDiagnostics(true)} icon={ClipboardList}>
+              Copy diagnostics
             </Button>
-          </div>
-        )}
+          </span>
+        </div>
+        <DiagnosticsDialog open={diagnostics} onClose={() => setDiagnostics(false)} />
         <OpenFailure url={link.failed} className="" />
         <div>
           <SettingRow
             title="Check for updates automatically"
-            hint="Asks GitHub for the latest release at most once a day while Gerfaut is unlocked, through Tor when a backend is an onion address, and downloads nothing."
+            hint="Asks gerfaut-wallet.com for the latest version at most once a day while Gerfaut is unlocked, through Tor when a backend goes through it, and downloads nothing."
           >
             {auto === null ? (
               // The switch's room, kept so the row does not move when

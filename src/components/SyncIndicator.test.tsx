@@ -75,7 +75,7 @@ describe("SyncIndicator", () => {
     const indicator = shown(stamp(MIN), { state: "failed", message: "timed out" });
     expect(screen.getByText(line("Sync failed · showing data from 1 min ago"))).toBeInTheDocument();
     expect(indicator).toHaveClass("text-pending");
-    expect(indicator).toHaveAttribute("title", "timed out");
+    expect(indicator).toHaveAttribute("title", "Timed out.");
     expect(indicator.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
   });
 

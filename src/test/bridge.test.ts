@@ -112,6 +112,12 @@ const balanceSnapshot = object<ipc.BalanceSnapshot>("BalanceSnapshot")({
   total: num,
   pending_net_sats: nullable(num),
 });
+const totalBalance = object<ipc.TotalBalance>("TotalBalance")({
+  network,
+  total_sats: num,
+  wallets: num,
+  unsynced: num,
+});
 const syncStamp = object<ipc.SyncStamp>("SyncStamp")({ at: num, tip_height: num, backend: str });
 // The picker's own list, so the core's file holds it to every id, both ways.
 const walletIcon: Schema<ipc.WalletIconId> = literal("WalletIcon", ...WALLET_ICONS);
@@ -201,6 +207,7 @@ const addressEntry = object<ipc.AddressEntry>("AddressEntry")({
   address: str,
   used: bool,
   derivation: nullable(str),
+  revealed: bool,
 });
 const addressRow = object<ipc.AddressRow>("AddressRow")({ index: num, address: str, used: bool, balance_sats: num });
 const addressList = object<ipc.AddressList>("AddressList")({
@@ -284,6 +291,16 @@ const branchState = tagged<ipc.BranchState>("BranchState")("kind", {
   needs_preimage: {},
 });
 const branchTone: Schema<ipc.BranchTone> = literal("BranchTone", "confirmed", "pending", "neutral");
+const coinState = tagged<ipc.CoinState>("CoinState")("kind", {
+  unlocked: {},
+  waiting: {},
+  locked: { until: remaining },
+});
+const coinStanding = object<ipc.CoinStanding>("CoinStanding")({
+  outpoint: str,
+  state: coinState,
+  tone: branchTone,
+});
 const policyBranch = object<ipc.PolicyBranch>("PolicyBranch")({
   id: str,
   role: branchRole,
@@ -294,6 +311,7 @@ const policyBranch = object<ipc.PolicyBranch>("PolicyBranch")({
   state: branchState,
   spendable_now: bool,
   tone: branchTone,
+  coins: array(coinStanding),
 });
 const timeBasis: Schema<ipc.PolicySnapshot["time_basis"]> = literal("TimeBasis", "wall_clock");
 const policySnapshot = object<ipc.PolicySnapshot>("PolicySnapshot")({
@@ -313,7 +331,7 @@ const policySnapshot = object<ipc.PolicySnapshot>("PolicySnapshot")({
 // --- servers, Tor, lock ------------------------------------------------------
 
 const backendConfig = tagged<ipc.BackendConfig>("BackendConfig")("type", {
-  public_esplora: { server: optional(str) },
+  public_esplora: { server: optional(str), tor: optional(bool) },
   custom_esplora: { url: str, own_node: optional(bool) },
   custom_electrum: { url: str, own_node: optional(bool) },
 });
@@ -347,6 +365,13 @@ const torStatus = object<ipc.TorStatus>("TorStatus")({
   error: nullable(str),
   embedded_available: bool,
   system_socks_owner: nullable(loopbackOwner),
+});
+const torActivity = tagged<ipc.TorActivity>("TorActivity")("state", {
+  off: {},
+  standby: {},
+  connecting: { percent: nullable(num) },
+  on: { via: torVia },
+  failed: { error: str },
 });
 const lockKind: Schema<ipc.LockKind> = literal("LockKind", "pin", "password");
 const appLock = object<ipc.AppLock>("AppLock")({ kind: lockKind, biometric: bool });
@@ -403,6 +428,7 @@ const backendCheck = tagged<ipc.BackendCheck>("BackendCheck")("outcome", {
     server_network: nullable(network),
     tor: bool,
   },
+  cancelled: {},
 });
 
 // --- prices and preferences ------------------------------------------------
@@ -430,6 +456,7 @@ const priceTable = object<ipc.PriceTable>("PriceTable")({
   currencies: array(currencyEntry),
   sources: array(sourceEntry),
   refresh_secs: num,
+  keep_secs: num,
 });
 const unit: Schema<Unit> = literal("Unit", "btc", "sats");
 const preferences = object<ipc.Preferences>("Preferences")({
@@ -456,6 +483,24 @@ const priceQuote = object<ipc.PriceQuote>("PriceQuote")({
   source: priceSource,
   at: num,
 });
+const troubleKind: Schema<ipc.TroubleKind> = literal(
+  "TroubleKind",
+  "rate_limited",
+  "unreachable",
+  "refused",
+  "tor",
+);
+const priceTrouble = object<ipc.PriceTrouble>("PriceTrouble")({
+  kind: troubleKind,
+  since: num,
+  next_try: num,
+  lasting: bool,
+});
+const priceReading = tagged<ipc.PriceReading>("PriceReading")("state", {
+  fresh: { quote: priceQuote },
+  kept: { quote: priceQuote, trouble: priceTrouble },
+  missing: { trouble: priceTrouble },
+});
 const pricePoint = object<ipc.PricePoint>("PricePoint")({ t: num, rate: num });
 const priceHistory = object<ipc.PriceHistory>("PriceHistory")({
   points: array(pricePoint),
@@ -475,6 +520,11 @@ const settings = object<ipc.Settings>("Settings")({
   tor: torSettings,
   preferences,
 });
+const diagnosticContext = object<ipc.DiagnosticContext>("DiagnosticContext")({
+  app_version: str,
+  language: str,
+});
+const diagnostic = object<ipc.Diagnostic>("Diagnostic")({ text: str });
 const updateStatus = object<ipc.UpdateStatus>("UpdateStatus")({
   automatic: bool,
   announce: nullable(str),
@@ -502,13 +552,18 @@ const backupWalletPreview = object<ipc.BackupWalletPreview>("BackupWalletPreview
   already_watched: bool,
   refused: nullable(str),
 });
-const backupBackendPreview = object<ipc.BackupBackendPreview>("BackupBackendPreview")({ network, backend: str });
+const backupBackendPreview = object<ipc.BackupBackendPreview>("BackupBackendPreview")({
+  network,
+  backend: str,
+  cleartext: bool,
+});
 const backupPreview = object<ipc.BackupPreview>("BackupPreview")({
   created_at: num,
   wallets: array(backupWalletPreview),
   has_settings: bool,
   backends: array(backupBackendPreview),
   electrum_hosts: array(str),
+  gap_limit: nullable(num),
 });
 const importChoices = object<ipc.ImportChoices>("ImportChoices")({
   indexes: nullable(array(num)),
@@ -772,6 +827,8 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   CachedTotals: cachedTotals,
   CertificateReport: certificateReport,
   CertificateStatus: certificateStatus,
+  CoinStanding: coinStanding,
+  CoinState: coinState,
   Condition: condition,
   Context: { away: LIVE_STAYS_IN_RUST },
   CoreError: commandError,
@@ -780,6 +837,8 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   CurrencyEntry: currencyEntry,
   CurrencyReach: currencyReach,
   DerivationChoice: derivationChoice,
+  Diagnostic: diagnostic,
+  DiagnosticContext: diagnosticContext,
   ErrorCode: errorCode,
   ExportDirection: exportDirection,
   ExportOptions: exportOptions,
@@ -821,8 +880,10 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   PricePoint: pricePoint,
   PriceQuote: priceQuote,
   PriceRange: priceRange,
+  PriceReading: priceReading,
   PriceSource: priceSource,
   PriceTable: priceTable,
+  PriceTrouble: priceTrouble,
   PublicServer: publicServer,
   QrFormat: qrFormat,
   QrProgress: qrProgress,
@@ -846,11 +907,14 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   TimeBasis: timeBasis,
   Timelock: timelock,
   TimelockRef: timelockRef,
+  TorActivity: torActivity,
   TorMode: torMode,
   TorRoute: torRoute,
   TorSettings: torSettings,
   TorStatus: torStatus,
   TorVia: torVia,
+  TotalBalance: totalBalance,
+  TroubleKind: troubleKind,
   TxDetail: txDetail,
   TxExtras: txExtras,
   TxInputPreview: txInputPreview,

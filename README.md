@@ -32,7 +32,7 @@ Gerfaut holds no private keys, so it can never spend your bitcoin.
 - Get a system notification when a transaction reaches the mempool, and another when it confirms, for as long as Gerfaut runs, minimised or locked.
 - Connect to your own Electrum or Esplora server, or stay on a public one. An `.onion` backend goes through the Tor running on your machine, or through the Tor client built into Gerfaut when there is none.
 - Broadcast a transaction signed elsewhere. Paste a PSBT or a raw transaction, open a file or scan a QR code, and Gerfaut shows what it does before it leaves.
-- Lock Gerfaut with a PIN or a password. The vault is encrypted on disk, and an encrypted backup carries your wallets to the [mobile app](https://github.com/gerfaut-wallet/gerfaut-mobile), on Android and soon on iPhone.
+- Lock Gerfaut with a PIN or a password. The vault is encrypted on disk, and an encrypted backup carries your wallets to the [mobile app](https://github.com/gerfaut-wallet/gerfaut-mobile) on Android.
 
 Gerfaut works on mainnet, signet, testnet4 and regtest, in a light or a dark theme. There is no code to generate keys, handle seeds or sign transactions, and no Send button.
 

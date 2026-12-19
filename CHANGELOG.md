@@ -8,16 +8,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- "Unused addresses only", a switch at the top of the Receive page, hides the addresses a transaction has already reached, in the External and Change cards. It is off by default. Turned on, it stays on for every wallet, even after you close and reopen Gerfaut. A card left with nothing to show says that every address in it has been used.
+- On a wallet with a recovery path, the UTXOs table has a column named after the path that the Overview's policy row speaks of, often "Recovery", saying where each coin stands on it: "In 142 days", "Unlocked", "Locked" before the first sync, or, for a coin not in a block yet, the whole wait, such as "After 1 year". A relative timelock counts from each coin's confirmation, so each coin has its own delay, and the policy row gives the nearest one. Under thirty days the words turn amber, and green once the coin is unlocked.
+
+### Changed
+
+- "Report a problem" in Settings › About now opens gerfaut-wallet.com/issues/desktop, which leads to the issues of this repository.
+
+## [0.1.1] - 2026-12-06
+
+### Added
+
+- "Copy diagnostics" in Settings › About shows a short text to paste into a bug report: the app and core versions, the system, the language, the network, the kind of server, where Tor stands, the script type and sync state of each wallet, and the codes of the last errors. It names no wallet, key, address, amount or server, and you read all of it before you copy it. Nothing is sent and nothing is written to disk. The button stays after the beta, next to "Report a problem" while there is one.
+- The sidebar shows what all the wallets of the network hold together, under "All wallets", in the chosen unit with its fiat value when that is on. A coin that two wallets watch counts once. It is hidden with the amounts, shows a dash until a wallet has synced, and says how many wallets have not synced yet.
+- A Tor row at the foot of the sidebar says whether connections go through Tor right now: "Tor on", "Connecting to Tor…" with its progress, "Tor failed" with the reason, "Tor not started", or "Tor off" when the server is reached directly. It reads what the connection does, not the setting, and opens the Tor settings.
 - In "Add a wallet", a line under "Import a file" says which files it reads: a descriptor, extended public key or address in a .txt or .desc file, a wallet export in .json, or a BSMS record in .bsms.
+- On the Broadcast page, a line under "Import a file" says which files it reads: a PSBT in .psbt, a signed transaction in .txn or .tx, or either one as text in .txt or .hex.
 - With an app lock set, Gerfaut locks again once you have been away: 5 minutes after your last key, click or scroll in its window, whether the window is in front or not. It used to stay unlocked until you closed it. "Lock when away" in Settings › Security sets the delay to Immediately, 1 min, 5 min or 15 min. Immediately also locks as soon as you switch windows. A file dialog that Gerfaut opens, or the QR scanner while its camera is on, does not count as time away.
 - A wallet can wear the shape of a signing device: the icon picker in Settings › Wallets has a Devices section with 25 drawings, from sticks and small screens to cards, keypads and self-built boards, beside the seven symbols. The picker is now a grid of eight, and the arrow keys move through it by row and column.
 - While its window is open and unlocked, Gerfaut syncs your wallets again every 10 minutes. It used to sync once at startup, then only when Live heard a transaction. A sync that fails is tried again 10 minutes later.
 - The sidebar says when your wallets last synced, under "Sync all", on every page, such as "Synced 2 min ago". With several wallets, it dates the one synced longest ago. After a failed sync it reads "Sync failed" above the date of the last sync. With the sidebar folded, the date is in the tooltip of the sync button.
 - A Privacy policy button in Settings › About opens the policy on gerfaut-wallet.com, which lists every request Gerfaut sends and who receives it.
-- When you save a backend in Settings › Network, Gerfaut tests the connection and says what it found under Save backend. A server that answers shows its block height and software. One that does not gets the reason and what to change, such as a port that expects TLS or a server on another network. "Test again" runs the test once more. It replaces the note that said the certificate of a server that did not answer was unchecked.
+- When you save a backend in Settings › Network, Gerfaut tests the connection and says what it found under Save backend. A server that answers shows its block height and software. One that does not gets the reason and what to change, such as a port that expects TLS or a server on another network. When the server is one of the public ones Gerfaut offers, the advice is what you can do when you do not run the server: check your internet connection, try another network, or choose another public server. "Test again" runs the test once more. It replaces the note that said the certificate of a server that did not answer was unchecked. While a test runs, "Cancel" stops it. The backend stays saved, untested. Editing the form during a test stops it too.
+- A wallet name too long for the sidebar shows in full in a tooltip, on the wallet button and in the wallet menu, when you point at it or reach it with the keyboard.
+- When you type your own Electrum server in Settings › Network, "Use TLS" follows the address, as it already did for a scanned one, until you set it yourself. It turns off on a port that usually runs without TLS, such as 50001, and for an onion address on any port but a TLS one such as 50002, since Tor already encrypts the connection. A line under the form says when and why.
+- The Receive page still opens on the first address no transaction has reached, in a block or in the mempool. If that address may have been shown before, because Gerfaut showed it from any button of the page, even before a restart, or because an address after it received a payment, a note under it says so, and New address goes to the first address Gerfaut has never shown. Every address the page shows counts as shown, including one reached with Next address, and a sync watches it.
+- A backup now remembers how far each wallet handed out receive addresses. Once restored, on this computer or another device, "New address" never offers one the other side already gave. A wallet you already watch moves up to it too, never back. A backup from an earlier version restores as before, from the first address.
+- Before a restore applies the node settings of a backup, it lists the gap limit they set, and marks "in the clear" a server that would be reached without TLS.
+- "Through Tor" in Settings › Network, under the Automatic public server, reaches the same public servers at their .onion addresses: syncs, Live watch, the price and the update check go through Tor, and nothing goes out while Tor is out of reach. It is off by default, Save backend stores it, and choosing a named server leaves it out. A network with no public .onion server refuses it, and says so under Save backend.
 
 ### Changed
 
+- The Transactions and UTXOs pages read as tables. The state of each row opens it in its own column, so the clocks, confirmation pies and checks line up from one row to the next, under a column header that stays at the top while you scroll. The fiat value sits on the same line as the amount. On Transactions, the arrow keys move from one row to the next and Enter opens it. On UTXOs, each coin takes one line instead of two, so about a third more coins fit on screen. The address and outpoint show their copy button when you point at the row or reach it with the keyboard, Amount and Age sort the table (Amount only while amounts are shown), and Age reads "In mempool", then the number of blocks since the coin was mined.
+- The Tor card in Settings › Network says whether your connections go through Tor right now, in the words of the sidebar's Tor row, such as "Connections go through the built-in Tor." or "Your server is reached directly, without Tor." Both read it again as soon as you save a backend or switch network: with "Through Tor" turned off, the card and the row say at once that the server is reached without Tor, even while the built-in Tor still runs.
+- Smoother, consistent animations across the app. Dialogs, menus, tooltips and the confirmation toast now fade out as they close, the dim behind a dialog fades with it, and a page that finishes loading fades in without shifting. A spinning icon finishes its turn before it stops. Switching themes changes every colour at once. With "Reduce motion" turned on in your system, nothing slides or turns any more, but fades remain.
+- A wrong PIN or password on the lock screen is now written in red, fading in under a field with a red edge, until you type again. A button that changes its words while it works, such as "Add wallet" to "Adding…", fades from one to the other and keeps its width. A wallet you drag in Settings › Wallets lifts on a shadow instead of turning see-through.
+- In Settings › Wallets, a wallet's icon is changed by clicking the icon itself, left of its name. The Icon button on the right is gone.
+- The update check asks gerfaut-wallet.com for the latest version instead of the GitHub API, and "Get" opens the download page of gerfaut-wallet.com. When the check fails, Settings › About says "Could not check for updates." Version 0.1.0 still asks the old GitHub address, which no longer answers, so it never learns that a new version is out. Install this one by hand from gerfaut-wallet.com/download, once, and Gerfaut tells you about the next ones.
+- Gerfaut's source code now lives at github.com/gerfaut-dev, and "Report a problem" opens its issues there.
 - A sync more than 30 minutes old is written in amber behind a clock, in the sidebar, under the title of Transactions and UTXOs, and on the "Last sync" row of the Overview. With the sidebar folded, an old or failed sync puts a small amber mark on the sync icon.
 - After a failed sync, the "Last sync" row of the Overview still says when the last sync went through, such as "4 min ago · Sync failed", above the reason.
 - The times of the sync lines, such as "2 min ago", move on while a page stays open. They used to keep the value they were first drawn with.
@@ -38,9 +66,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In the Transactions list, a transaction with 6 confirmations or more shows a small grey check in place of the green "Confirmed" pill. The pill stays for what still moves: "Pending", then the count of confirmations for the first 5.
 - Under 6 confirmations, the pill shows a small pie next to the count, one sixth filled for each confirmation, in the lists and in a transaction's details. A screen reader says "3 of 6 confirmations".
 - The UTXOs list counts the confirmations of each coin: "Pending" while it waits, the pill with its pie under 6, then the same grey check.
+- An address, a transaction ID or a key cut in the middle is cut with one ellipsis character, "…", as everywhere else in the app, instead of three dots.
+- A reason given on its own, such as why a wallet or a transaction is refused, starts with a capital letter and ends with a full stop. A server name that opens it keeps its case.
+- Icons follow four sizes: 20 pixels in the interface, 16 in pills and labels, 14 for a state mark and 12 inside a pill. Icons of 13, 15 and 18 pixels are gone.
+- Under "Automatic" in Settings › Network, the hint says that public servers are tried in turn, Electrum ones included, and that with Live watch on, syncs go first to the server it listens to.
 
 ### Fixed
 
+- After a restore, a payment to an address handed out on the other device, or a little past it, shows at the first sync. A rescan reads those addresses too. Before, the payment only showed at the next sync.
+- Over Electrum, a watched address now fails to sync when its server lists the transaction that paid a coin you spent, then refuses to send it. Before, the spend showed as a payment received for its change.
+- Over Electrum, a server that answers out of order and refuses one request no longer fails the sync with "unexpected response". The transaction it will not prove shows as unconfirmed.
+- The tip of the falcon's beak is no longer cut flat wherever the mark appears, such as the sidebar and the lock screen, at some window sizes and display scales.
+- When the price source fails, amounts keep their fiat value with the last price, for up to 6 hours. Settings › General shows its age next to the rate under Price source, such as "updated 4 min ago". It used to take the fiat value off every amount at the first failed request, and show "The price source did not answer." in orange.
+- The last price survives a restart: opened without network, Gerfaut shows amounts in fiat at once with the price it had, for up to 6 hours, its age under Price source. It used to show no fiat value until the price source answered.
+- A single failed price request is no longer shown. After a second one in a row, a note under the price says what happened and what to do, such as "CoinGecko is not answering. Amounts use the last price until it answers. You can also switch to mempool.space.", with a "Try again" button. When the source limits requests, the note says when Gerfaut asks again, and has no button.
+- Gerfaut asks a failing price source again after 1 minute, then waits longer each time, up to 30 minutes, and follows the wait the source names. It used to ask again one second later.
+- The Bitcoin price chart of the Overview stays when it cannot be refreshed, with its age under it, such as "Updated 12 min ago".
+- With many wallets, "Add a wallet" stays at the bottom of the wallet menu in the sidebar, under a list that scrolls. It used to be the last row of that list, out of sight past eleven or twelve wallets.
 - With no wallet added yet, Overview in the sidebar can be clicked. It used to be greyed out, so once you had opened Settings, "Add a wallet" was the only way back to the first page.
 - The AppImage keeps its own cache of GStreamer plugins, in Gerfaut's folder of the user's cache (`~/.cache/com.gerfautwallet.gerfaut` by default). It used to share the system's one, so after every start of Gerfaut, the other apps that play media through GStreamer scanned all their plugins again.
 - With no network, a sync fails and says so at once. It used to stay on "Syncing…" until the system saw a network again, even for a node on the same machine.
@@ -59,9 +101,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A wallet whose last sync failed still says so after a restart, instead of showing its last good sync until the next attempt.
 - A transaction with an input whose final signature field is present but empty reads as not yet signed. It used to read as ready to broadcast, and no node would take it.
 - A mining reward paid to a watched address counts as immature until its 100th confirmation, as it already did in a descriptor wallet.
+- An Electrum server on an `.onion` address without TLS no longer carries the "in the clear" warning: Tor already encrypts the connection.
+- In Settings › Network, a Tor proxy typed just before choosing a mode is the one the mode uses. The mode used to go with the proxy saved before.
+- In a transaction's diagram, a box that folds several outputs is marked as yours only when every output in it is.
+- Locking Gerfaut with Ctrl+L while it opens no longer shows "Opening vault…" again before the lock screen.
+- The password field of a restore stays locked while the backup is being opened.
 
 ### Security
 
+- A wallet descriptor is copied only while Gerfaut is unlocked. A copy that was waiting when the lock fell is dropped, and nothing reaches the clipboard.
+- A backup file picked for a restore must be an ordinary file. A pipe or a device is refused at once, where reading it could hang the app.
+- When Gerfaut cannot close the data folder to other accounts, the message names the folder without its full path, which holds the account name.
 - An Esplora server on plain `http://`, other than a `.onion` one, now carries the same "in the clear" warning as an Electrum server without TLS: what Gerfaut asks it and what it answers travel unencrypted.
 - Gerfaut no longer takes the height of a block on a server's word. The work of a block proves it was mined, not where it sits, so a server could serve real blocks at heights of its own and make a payment look deeper than it is. On mainnet, the height of every server tip, and of the block of every confirmation that no checkpoint vouches for, is now proven by the block's own coinbase.
 - A wallet that a server fooled with heights too high is repaired by the next server whose latest block is recent. A server that is far behind, with an old latest block, is refused and changes nothing in the wallet.
@@ -71,6 +121,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - When Gerfaut cannot take a copied secret off the clipboard after its minute, it says so: "Could not clear the clipboard. Copy something else over it." It used to give up without a word.
 - A file name suggested in a save dialog no longer carries the characters that reverse the order of what is shown, which could make a file read as `report.csv` and end in `.exe`.
 - Removing a wallet now also drops what the window held for it: its page, its cached balances and transactions, the window's list of transactions sent from the Broadcast page, the state of its syncs, and on Linux its notifications, which are closed. On Windows and macOS, notifications already in the system's list stay there until you clear them.
+- The built-in Tor client is arti 2.8.0, with its security fixes.
 
 ## [0.1.0] - 2026-10-21
 

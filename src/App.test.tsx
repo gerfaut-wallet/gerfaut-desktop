@@ -13,6 +13,7 @@ import type {
   PolicyKey,
   PolicySnapshot,
   PreferencesChange,
+  PriceReading,
   Settings,
   WalletMeta,
   WalletSnapshot,
@@ -23,8 +24,17 @@ import { useBackendSave } from "./state/backendSave";
 import { useLock } from "./state/lock";
 import { useUi } from "./state/store";
 import { coreCase } from "./test/core";
-import { PREFERENCES, PRICE_TABLE, preferencesHeld } from "./test/fixtures";
+import {
+  LASTING_TROUBLE,
+  PREFERENCES,
+  PRICE_TABLE,
+  QUIET_TROUBLE,
+  fresh,
+  kept,
+  preferencesHeld,
+} from "./test/fixtures";
 import { line } from "./test/text";
+import { sentence } from "./lib/sentence";
 
 // A vault opened before: the welcome tour is behind this user, so the
 // app lands on itself the way it does every other day.
@@ -132,6 +142,7 @@ const SINGLE_KEY_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
   ],
   tip_height: 200_000,
@@ -189,6 +200,7 @@ const LIANA_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
     {
       id: "b1",
@@ -214,6 +226,7 @@ const LIANA_POLICY: PolicySnapshot = {
       state: { kind: "per_coin", unlocked: 1, waiting: 0, locked: 2, next: NEXT_COIN },
       spendable_now: false,
       tone: "neutral",
+      coins: [],
     },
   ],
   tip_height: 200_000,
@@ -249,6 +262,7 @@ const MULTISIG_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
   ],
   tip_height: 200_000,
@@ -276,6 +290,7 @@ const ANY_KEY_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
     {
       id: "b1",
@@ -287,6 +302,7 @@ const ANY_KEY_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
   ],
 };
@@ -317,6 +333,7 @@ const ANY_OF_THREE_POLICY: PolicySnapshot = {
       state: { kind: "spendable_now" },
       spendable_now: true,
       tone: "confirmed",
+      coins: [],
     },
   ],
 };
@@ -391,6 +408,7 @@ function timeLocked(seconds: number, tone: BranchTone): PolicySnapshot {
         state: { kind: "locked", until: remaining },
         spendable_now: false,
         tone,
+        coins: [],
       },
     ],
   };
@@ -437,6 +455,7 @@ function heightLocked(blocks: number, tone: BranchTone = "neutral"): PolicySnaps
         state: { kind: "locked", until: remaining },
         spendable_now: false,
         tone,
+        coins: [],
       },
     ],
   };
@@ -551,12 +570,15 @@ const PUBLIC_SERVERS = [
   },
 ];
 
-function receiveEntries(lookahead: number): AddressEntry[] {
+/** `revealedUpTo`: the last index handed out before, by an earlier
+    visit or a sync; none by default, as for a wallet just added. */
+function receiveEntries(lookahead: number, revealedUpTo = -1): AddressEntry[] {
   return Array.from({ length: lookahead + 1 }, (_, index) => ({
     index,
     address: `tb1qexampleaddress${index}xxxxxxxxxxxxxxxxxxxx`,
     used: false,
     derivation: `m/84'/1'/0'/0/${index}`,
+    revealed: index <= revealedUpTo,
   }));
 }
 
@@ -612,6 +634,8 @@ function walletIpc(
         ];
       case "receive_addresses":
         return receiveEntries(Number(payload.lookahead ?? 0));
+      case "reveal_receive_address":
+        return null;
       // The address is read before it is saved; these tests type good
       // ones.
       case "parse_backend":
@@ -639,7 +663,7 @@ function walletIpc(
       case "price_table":
         return PRICE_TABLE;
       case "fetch_price":
-        return { rate: 100_000, currency: "eur", source, at: 1_755_000_000 };
+        return fresh({ rate: 100_000, currency: "eur", source, at: 1_755_000_000 });
       case "fetch_price_history":
         return { ...PRICE_HISTORY, source };
       // The live watch is off unless a test turns it on.
@@ -1028,7 +1052,7 @@ describe("overview", () => {
     const page = within(await screen.findByRole("main"));
     expect(await page.findByText("Sync failed")).toBeInTheDocument();
     expect(screen.getByText("Sync failed: showing the last known balance.")).toBeInTheDocument();
-    expect(screen.getByText("mempool.space: connection timed out")).toBeInTheDocument();
+    expect(screen.getByText("mempool.space: connection timed out.")).toBeInTheDocument();
   });
 
   it("shows why a sync failed under the status", async () => {
@@ -1039,10 +1063,10 @@ describe("overview", () => {
     expect(await page.findByText("Sync failed")).toBeInTheDocument();
     // The reason sits on the card, not behind a hover. It is clamped to
     // two lines, with the whole sentence kept in the tooltip.
-    const detail = screen.getByText(why);
+    const detail = screen.getByText(sentence(why));
     expect(detail).toBeVisible();
     expect(detail).toHaveClass("line-clamp-2");
-    expect(detail).toHaveAttribute("title", why);
+    expect(detail).toHaveAttribute("title", sentence(why));
     // Said once: the pill no longer carries the sentence as a label too.
     expect(screen.queryByLabelText(/^Sync failed:/)).not.toBeInTheDocument();
   });
@@ -1273,7 +1297,7 @@ describe("overview", () => {
     await user.click(await screen.findByRole("button", { name: "Rename Cold storage" }));
     await user.clear(screen.getByRole("textbox", { name: "Wallet name" }));
     await user.keyboard("Too long{Enter}");
-    const note = await screen.findByText("a wallet name cannot exceed 64 characters");
+    const note = await screen.findByText("A wallet name cannot exceed 64 characters.");
     expect(note).toHaveClass("text-muted");
     expect(note).not.toHaveClass("text-alert");
     expect(screen.getByRole("heading", { name: "Cold storage" })).toBeInTheDocument();
@@ -1895,7 +1919,7 @@ describe("policy page", () => {
     await screen.findByText("Bitcoin price");
     await user.click(sidebar().getByRole("button", { name: "Policy" }));
     expect(
-      await screen.findByText(/the policy cannot be read: unknown fragment/),
+      await screen.findByText(/The policy cannot be read: unknown fragment\./),
     ).toBeInTheDocument();
     expect(screen.getByText("The policy could not be loaded.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -1952,64 +1976,20 @@ describe("display settings", () => {
     expect(matches.length).toBeGreaterThanOrEqual(1);
   });
 
-  /** A refresh that fails leaves the answer before it in the cache.
-      Shown, it would price every amount at a rate nobody can date,
-      under a settings line that says amounts show without fiat. */
-  it("drops every price once the source stops answering", async () => {
+  /** One failed refresh used to drop the price everywhere and light a
+      warning in the settings. The core now keeps the last quote and
+      says nothing of a single failure, and neither do the screens: the
+      amounts keep their value, the card its series, dated. */
+  it("keeps every price through a failed refresh, and says nothing of it", async () => {
     const wallet: WalletMeta = { ...WALLET, network: "mainnet" };
+    const quote = { rate: 100_000, currency: "eur", source: "mempool_space", at: 1_755_000_000 } as const;
+    let reading: PriceReading = fresh(quote);
     let down = false;
-    const answer = <T,>(value: T) =>
-      down ? Promise.reject({ kind: "network", message: "price source timed out" }) : value;
-    walletIpc({
-      get_settings: () => ({
-        ...SETTINGS,
-        active_network: "mainnet",
-        preferences: { ...PREFERENCES, fiat: true },
-      }),
-      list_wallets: () => [wallet],
-      wallet_snapshot: () => ({ ...SNAPSHOT, meta: wallet }),
-      fetch_price: () =>
-        answer({ rate: 100_000, currency: "eur", source: "coingecko", at: 1_755_000_000 }),
-      fetch_price_history: () => answer(PRICE_HISTORY),
-    });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderApp(client);
-    const user = userEvent.setup();
-    expect(await screen.findAllByText("€150.00")).toHaveLength(2);
-    // The series is asked once the table says which ranges the source
-    // serves.
-    expect(await screen.findByText("+11.1%")).toBeInTheDocument();
-
-    down = true;
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ["price"] });
-      await client.refetchQueries({ queryKey: ["price-history"] });
-    });
-    await waitFor(() => expect(screen.queryByText("€150.00")).not.toBeInTheDocument());
-    expect(screen.queryByText("+11.1%")).not.toBeInTheDocument();
-    expect(screen.getByText("The price source did not answer.")).toBeInTheDocument();
-
-    await openSettings(user, "General");
-    expect(
-      await screen.findByText(
-        "The price source did not answer. Amounts show without fiat until it does.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/^1 BTC =/)).not.toBeInTheDocument();
-  });
-
-  /** Offline, TanStack holds a refresh back by default and the query
-      stays a success with its old answer: hours later the amounts
-      would still carry the price of the moment the link went. The
-      price is a command to the core, asked anyway; the core's failure
-      is what the screens say. */
-  it("drops every price while the machine is offline", async () => {
-    const wallet: WalletMeta = { ...WALLET, network: "mainnet" };
-    let down = false;
-    const asked: string[] = [];
-    const answer = <T,>(cmd: string, value: T) => {
-      asked.push(cmd);
-      return down ? Promise.reject({ kind: "network", message: "no route to host" }) : value;
+    // A series the card got a few minutes ago: young enough to keep.
+    const series = {
+      ...PRICE_HISTORY,
+      source: "mempool_space",
+      at: Math.floor(Date.now() / 1000) - 5 * 60,
     };
     walletIpc({
       get_settings: () => ({
@@ -2019,14 +1999,74 @@ describe("display settings", () => {
       }),
       list_wallets: () => [wallet],
       wallet_snapshot: () => ({ ...SNAPSHOT, meta: wallet }),
-      fetch_price: () =>
-        answer("fetch_price", {
-          rate: 100_000,
-          currency: "eur",
-          source: "coingecko",
-          at: 1_755_000_000,
-        }),
-      fetch_price_history: () => answer("fetch_price_history", PRICE_HISTORY),
+      fetch_price: () => reading,
+      fetch_price_history: () =>
+        down ? Promise.reject({ kind: "sync", message: "sync failed via price: http 503" }) : series,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderApp(client);
+    const user = userEvent.setup();
+    expect(await screen.findAllByText("€150.00")).toHaveLength(2);
+    // The series is asked once the table says which ranges the source
+    // serves.
+    expect(await screen.findByText("+11.1%")).toBeInTheDocument();
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
+
+    reading = kept(quote, QUIET_TROUBLE);
+    down = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["price"] });
+      await client.refetchQueries({ queryKey: ["price-history"] });
+    });
+    // The window clock moves on every 30 s, so it may read up to one
+    // beat behind: the series is four or five minutes old.
+    expect(await screen.findByText(/^Updated [45] min ago$/)).toBeInTheDocument();
+    expect(screen.getAllByText("€150.00")).toHaveLength(2);
+    expect(screen.getByText("+11.1%")).toBeInTheDocument();
+    expect(screen.queryByText("The price source did not answer.")).not.toBeInTheDocument();
+
+    await openSettings(user, "General");
+    expect(await screen.findByText(/^1 BTC =/)).toBeInTheDocument();
+    expect(screen.queryByText(/until it answers/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  /** Offline, TanStack holds a refresh back by default and the query
+      stays a success with its old answer: hours later the amounts
+      would still carry the price of the moment the link went. The
+      price is a command to the core, asked anyway; what the core reads
+      of the source is what the screens say. Here it has no quote left
+      to keep, and the series before is older than it would keep one. */
+  it("asks the core while the machine is offline, and shows what it reads", async () => {
+    const wallet: WalletMeta = { ...WALLET, network: "mainnet" };
+    let reading: PriceReading = fresh({
+      rate: 100_000,
+      currency: "eur",
+      source: "mempool_space",
+      at: 1_755_000_000,
+    });
+    let down = false;
+    const asked: string[] = [];
+    const answer = <T,>(cmd: string, value: T) => {
+      asked.push(cmd);
+      return value;
+    };
+    walletIpc({
+      get_settings: () => ({
+        ...SETTINGS,
+        active_network: "mainnet",
+        preferences: { ...PREFERENCES, fiat: true },
+      }),
+      list_wallets: () => [wallet],
+      wallet_snapshot: () => ({ ...SNAPSHOT, meta: wallet }),
+      fetch_price: () => answer("fetch_price", reading),
+      fetch_price_history: () =>
+        answer(
+          "fetch_price_history",
+          down
+            ? Promise.reject({ kind: "network", message: "no route to host" })
+            : { ...PRICE_HISTORY, source: "mempool_space" },
+        ),
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderApp(client);
@@ -2038,6 +2078,7 @@ describe("display settings", () => {
 
     try {
       down = true;
+      reading = { state: "missing", trouble: LASTING_TROUBLE };
       asked.length = 0;
       onlineManager.setOnline(false);
       // Not awaited: a refresh held back offline never settles.
@@ -2059,9 +2100,11 @@ describe("display settings", () => {
       await openSettings(user, "General");
       expect(
         await screen.findByText(
-          "The price source did not answer. Amounts show without fiat until it does.",
+          "mempool.space is not answering. Amounts show without fiat until it answers. You can also switch to CoinGecko.",
         ),
       ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+      expect(screen.queryByText(/^1 BTC =/)).not.toBeInTheDocument();
     } finally {
       onlineManager.setOnline(true);
     }
@@ -2141,7 +2184,9 @@ describe("display settings", () => {
     const select = await screen.findByRole("combobox", { name: "Public server" });
     expect(select).toHaveTextContent("Automatic");
     expect(
-      screen.getByText("Every public server is tried in turn until one answers."),
+      screen.getByText(
+        "Every public server is tried in turn until one answers. With Live watch on, syncs go first to the server it listens to.",
+      ),
     ).toBeInTheDocument();
     // Every operator the core publishes, with its protocol on a second line.
     await user.click(select);
@@ -2497,6 +2542,190 @@ describe("receive page", () => {
     ).toBeInTheDocument();
   });
 
+  /** A core that remembers what it revealed, as the vault does: each
+      address the page shows is kept revealed with every one before it. */
+  function revealingCore(lastRevealed: number) {
+    let last = lastRevealed;
+    const kept: number[] = [];
+    // Lists read since the core kept the first address revealed.
+    const reads = { afterReveal: 0 };
+    return {
+      kept,
+      reads,
+      handlers: {
+        receive_addresses: (args: Record<string, unknown>) => {
+          if (last >= 0) reads.afterReveal += 1;
+          return receiveEntries(Number(args.lookahead ?? 0), last);
+        },
+        reveal_receive_address: (args: Record<string, unknown>) => {
+          const index = Number(args.index);
+          kept.push(index);
+          last = Math.max(last, index);
+          return null;
+        },
+      },
+    };
+  }
+
+  async function openReceive() {
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    await user.click(sidebar().getByRole("button", { name: "Receive" }));
+    await screen.findByText(/next unused address · index 0/i);
+    return user;
+  }
+
+  const SHOWN_BEFORE = /This address may have been shown before/;
+
+  /** Shown, an address counts as handed out: the core keeps it. The
+      page revealing the address it shows is no reason to warn about it,
+      even once the core says so. */
+  it("keeps each shown address revealed, and says nothing of a first showing", async () => {
+    const core = revealingCore(-1);
+    walletIpc(core.handlers);
+    const user = await openReceive();
+    await waitFor(() => expect(core.kept).toContain(0));
+    await waitFor(() => expect(core.reads.afterReveal).toBeGreaterThan(0));
+    expect(screen.queryByText(SHOWN_BEFORE)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new address/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /next address/i }));
+    await screen.findByText(/unused address · index 1/i);
+    await waitFor(() => expect(core.kept).toContain(1));
+    expect(screen.queryByText(SHOWN_BEFORE)).not.toBeInTheDocument();
+  });
+
+  /** The vault remembers what an earlier run showed: after a restart,
+      the page still offers the first unused address, and says it was
+      shown. */
+  it("offers the first unused address shown in an earlier run, and says so", async () => {
+    walletIpc(revealingCore(0).handlers);
+    await openReceive();
+    expect(await screen.findByText(SHOWN_BEFORE)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /new address/i })).toBeInTheDocument();
+  });
+
+  /** Seen with "Next address", or on an earlier visit to the page: it
+      counts as shown, wherever the page showed it. */
+  it("says so of an address seen earlier in the visit or on a visit before", async () => {
+    walletIpc(revealingCore(-1).handlers);
+    const user = await openReceive();
+    await user.click(screen.getByRole("button", { name: /next address/i }));
+    await screen.findByText(/unused address · index 1/i);
+    await user.click(screen.getByRole("button", { name: /first unused/i }));
+    await screen.findByText(/next unused address · index 0/i);
+    expect(await screen.findByText(SHOWN_BEFORE)).toBeInTheDocument();
+
+    await user.click(sidebar().getByRole("button", { name: "Overview" }));
+    await user.click(sidebar().getByRole("button", { name: "Receive" }));
+    await screen.findByText(/next unused address · index 0/i);
+    expect(await screen.findByText(SHOWN_BEFORE)).toBeInTheDocument();
+  });
+
+  /** A payment the core finds, even one still in the mempool, takes the
+      address out of its list: the page moves on to the next one nobody
+      paid, never shown, so with no note. */
+  it("moves past the shown address once a payment reaches it", async () => {
+    let paid = false;
+    walletIpc({
+      receive_addresses: (args) =>
+        receiveEntries(Number(args.lookahead ?? 0) + 1).slice(paid ? 1 : 0),
+    });
+    const user = await openReceive();
+    paid = true;
+    const sync = await sidebar().findByRole("button", { name: "Sync all" });
+    await waitFor(() => expect(sync).toBeEnabled());
+    await user.click(sync);
+    expect(await screen.findByText(/next unused address · index 1/i)).toBeInTheDocument();
+    expect(screen.queryByText(SHOWN_BEFORE)).not.toBeInTheDocument();
+  });
+
+  /** The page starts at the oldest unused address, which an earlier
+      visit may already have handed out: "New address" goes to the first
+      one never shown, which needs no note and no other way out. */
+  it("moves to the first address never shown", async () => {
+    walletIpc(revealingCore(3).handlers);
+    const user = await openReceive();
+
+    await user.click(await screen.findByRole("button", { name: /new address/i }));
+    expect(await screen.findByText(/unused address · index 4/i)).toBeInTheDocument();
+    expect(screen.queryByText(SHOWN_BEFORE)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new address/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /first unused/i }));
+    expect(await screen.findByText(/next unused address · index 0/i)).toBeInTheDocument();
+    expect(screen.getByText(SHOWN_BEFORE)).toBeInTheDocument();
+  });
+
+  /** An address looked at with "Next address" may have been copied and
+      given: "New address" never offers it again. */
+  it("never offers an address seen with Next address as new", async () => {
+    const core = revealingCore(0);
+    walletIpc(core.handlers);
+    const user = await openReceive();
+    await user.click(screen.getByRole("button", { name: /next address/i }));
+    await screen.findByText(/unused address · index 1/i);
+    await waitFor(() => expect(core.kept).toContain(1));
+    await user.click(screen.getByRole("button", { name: /first unused/i }));
+    await screen.findByText(/next unused address · index 0/i);
+
+    await user.click(await screen.findByRole("button", { name: /new address/i }));
+    expect(await screen.findByText(/unused address · index 2/i)).toBeInTheDocument();
+  });
+
+  /** Every address within reach was shown before: the page stays where
+      it is rather than land on one already given, and says why. */
+  it("stays and says so when every address within reach was shown", async () => {
+    walletIpc(revealingCore(10_000).handlers);
+    const user = await openReceive();
+    await user.click(await screen.findByRole("button", { name: /new address/i }));
+    expect(
+      await screen.findByText(/Every address within 200 of the first unused one was shown before/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/next unused address · index 0/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new address/i })).not.toBeInTheDocument();
+  });
+
+  /** The core has not kept it revealed, here because it failed: shown in
+      this visit, the address is still never offered as new. */
+  it("never offers an address shown in this visit, even when keeping it failed", async () => {
+    const core = revealingCore(0);
+    const tried: number[] = [];
+    walletIpc({
+      ...core.handlers,
+      reveal_receive_address: (args: Record<string, unknown>) => {
+        tried.push(Number(args.index));
+        if (Number(args.index) === 1) throw new Error("the vault is busy");
+        return core.handlers.reveal_receive_address(args);
+      },
+    });
+    const user = await openReceive();
+    await user.click(screen.getByRole("button", { name: /next address/i }));
+    await screen.findByText(/unused address · index 1/i);
+    await waitFor(() => expect(tried).toContain(1));
+    await user.click(screen.getByRole("button", { name: /first unused/i }));
+    await screen.findByText(/next unused address · index 0/i);
+
+    await user.click(await screen.findByRole("button", { name: /new address/i }));
+    expect(await screen.findByText(/unused address · index 2/i)).toBeInTheDocument();
+  });
+
+  /** A payment may free addresses within reach: once a sync has read the
+      wallet again, "New address" comes back. */
+  it("offers New address again after a sync", async () => {
+    walletIpc(revealingCore(10_000).handlers);
+    const user = await openReceive();
+    await user.click(await screen.findByRole("button", { name: /new address/i }));
+    await screen.findByText(/Every address within 200 of the first unused one/);
+
+    const sync = await sidebar().findByRole("button", { name: "Sync all" });
+    await waitFor(() => expect(sync).toBeEnabled());
+    await user.click(sync);
+    expect(await screen.findByRole("button", { name: /new address/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Every address within 200/)).not.toBeInTheDocument();
+  });
+
   it("offers no next address for a descriptor that has only one", async () => {
     walletIpc({ receive_addresses: () => receiveEntries(0) });
     renderApp();
@@ -2523,7 +2752,7 @@ describe("receive page", () => {
       list_wallets: () => [single],
       wallet_snapshot: () => ({ ...SNAPSHOT, meta: single }),
       receive_addresses: () => [
-        { index: 0, address: "tb1qwatchedonly", used: true, derivation: null },
+        { index: 0, address: "tb1qwatchedonly", used: true, derivation: null, revealed: true },
       ],
     });
     renderApp();
@@ -2532,6 +2761,109 @@ describe("receive page", () => {
     await user.click(sidebar().getByRole("button", { name: "Receive" }));
     expect(await screen.findByText(/watched address/i, { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /next address/i })).not.toBeInTheDocument();
+    // One address, nothing to filter: whatever the vault holds, no
+    // switch, and the row stays.
+    expect(screen.queryByRole("switch", { name: "Unused addresses only" })).not.toBeInTheDocument();
+  });
+});
+
+describe("unused addresses only", () => {
+  const UNUSED_ONLY = "receive.unused_only";
+
+  async function openReceive() {
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    await user.click(sidebar().getByRole("button", { name: "Receive" }));
+    await screen.findByRole("region", { name: "Change" });
+    return user;
+  }
+
+  /** Off on a vault that never held it, the one every install from
+      before the switch has: every address listed. On, only the fresh
+      ones, and a card with none says why it is empty. The choice is
+      written for the next launch, both ways. */
+  it("starts off, then lists only fresh addresses and keeps the choice", async () => {
+    const written: [string, string][] = [];
+    walletIpc({
+      set_app_pref: (args) => {
+        written.push([String(args.key), String(args.value)]);
+        return undefined;
+      },
+    });
+    const user = await openReceive();
+    const toggle = screen.getByRole("switch", { name: "Unused addresses only" });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getAllByText("Used")).toHaveLength(2);
+    expect(screen.getAllByText("Fresh")).toHaveLength(1);
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(screen.queryByText("Used")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Fresh")).toHaveLength(1);
+    const change = screen.getByRole("region", { name: "Change" });
+    expect(within(change).getByText("Every address in this list has been used.")).toBeInTheDocument();
+    expect(written).toContainEqual([UNUSED_ONLY, "1"]);
+
+    // By the label too, and back to every address.
+    await user.click(screen.getByText("Unused addresses only"));
+    expect(toggle).not.toBeChecked();
+    expect(screen.getAllByText("Used")).toHaveLength(2);
+    expect(written.at(-1)).toEqual([UNUSED_ONLY, "0"]);
+  });
+
+  /** What an earlier run left on: the page opens filtered. */
+  it("opens filtered when the vault holds it on", async () => {
+    walletIpc({
+      get_settings: () => ({ ...SETTINGS, app_prefs: { ...SETTINGS.app_prefs, [UNUSED_ONLY]: "1" } }),
+    });
+    await openReceive();
+    expect(screen.getByRole("switch", { name: "Unused addresses only" })).toBeChecked();
+    expect(screen.queryByText("Used")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Fresh")).toHaveLength(1);
+  });
+
+  /** The fold counts what the filter leaves, not what the card holds. */
+  it("folds the fresh rows only", async () => {
+    const row = (index: number, used: boolean) => ({
+      index,
+      address: `tb1qaddress${index}`,
+      used,
+      balance_sats: 0,
+    });
+    walletIpc({
+      get_settings: () => ({ ...SETTINGS, app_prefs: { ...SETTINGS.app_prefs, [UNUSED_ONLY]: "1" } }),
+      address_list: () => ({
+        external: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => row(i, i < 2)),
+        internal: [],
+        truncated: false,
+      }),
+    });
+    await openReceive();
+    expect(screen.getByRole("button", { name: /Show all 6/ })).toHaveTextContent("(1 more)");
+  });
+
+  /** A capped keychain used up to the cap: the fresh ones may lie past
+      it, so the card does not say every address was used. */
+  it("says the first addresses were used when the list is capped", async () => {
+    walletIpc({
+      get_settings: () => ({ ...SETTINGS, app_prefs: { ...SETTINGS.app_prefs, [UNUSED_ONLY]: "1" } }),
+      address_list: () => ({
+        external: Array.from({ length: 200 }, (_, i) => ({
+          index: i,
+          address: `tb1qaddress${i}`,
+          used: true,
+          balance_sats: 0,
+        })),
+        internal: [{ index: 0, address: "tb1qchangezero", used: true, balance_sats: 0 }],
+        truncated: true,
+      }),
+    });
+    await openReceive();
+    const external = screen.getByRole("region", { name: "External" });
+    expect(within(external).getByText("The first 200 addresses have all been used.")).toBeInTheDocument();
+    const change = screen.getByRole("region", { name: "Change" });
+    expect(within(change).getByText("Every address in this list has been used.")).toBeInTheDocument();
   });
 });
 
@@ -2877,6 +3209,7 @@ describe("electrum certificates", () => {
   // because the user went to look at a wallet meanwhile.
   it("keeps what the test found once the user left the page and came back", async () => {
     let answer: (check: unknown) => void = () => {};
+    const cancels: unknown[] = [];
     walletIpc({
       inspect_certificate: () => ({ host: "node.example.org:50002", status: "trusted" }),
       set_backend: () => undefined,
@@ -2884,6 +3217,10 @@ describe("electrum certificates", () => {
         new Promise((resolve) => {
           answer = resolve;
         }),
+      cancel_backend_check: (args) => {
+        cancels.push(args);
+        return true;
+      },
     });
     renderApp();
     const user = userEvent.setup();
@@ -2893,6 +3230,8 @@ describe("electrum certificates", () => {
 
     await user.click(sidebar().getByRole("button", { name: "Overview" }));
     await screen.findByText("Bitcoin price");
+    // Leaving the page is no cancel: the test goes on.
+    expect(cancels).toEqual([]);
     await act(async () => answer(coreCase("BackendCheck", "another_network")));
     await openSettings(user, "Network");
 
@@ -3088,7 +3427,7 @@ describe("electrum certificates", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     await openSettings(user, "Network");
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
     // Beside the address it is about, not under the one still stored.
     expect(screen.getByLabelText("Host")).toHaveValue("node.example.org");
 
@@ -3115,12 +3454,12 @@ describe("electrum certificates", () => {
     const notice = await screen.findByRole("dialog", { name: "Backend not saved" });
     expect(notice).toHaveTextContent("ssl://node.example.org:50002");
     expect(notice).toHaveTextContent("as the Signet backend. The one before it stays in use.");
-    expect(within(notice).getByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(within(notice).getByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
 
     await user.click(within(notice).getByRole("button", { name: "Open Network settings" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     // And it is still said under the button, beside its address.
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
     expect(screen.getByLabelText("Host")).toHaveValue("node.example.org");
   });
 
@@ -3184,7 +3523,7 @@ describe("electrum certificates", () => {
     await fillElectrumForm(user);
     await user.click(screen.getByRole("button", { name: "Save backend" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("vault i/o error: disk full");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault i/o error: disk full.");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     // Leaving now is no news: the user saw it.
     await user.click(sidebar().getByRole("button", { name: "Overview" }));
@@ -3604,7 +3943,7 @@ describe("a page that could not be read", () => {
 
     const failure = await screen.findByRole("alert");
     expect(failure).toHaveTextContent("This wallet could not be loaded.");
-    expect(failure).toHaveTextContent("the vault is busy");
+    expect(failure).toHaveTextContent("The vault is busy.");
     await user.click(within(failure).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Bitcoin price")).toBeInTheDocument();
   });
@@ -4214,6 +4553,36 @@ describe("the app lock", () => {
     expect(screen.getByText("Locked")).toBeInTheDocument();
   });
 
+  it("marks a refused PIN in Alerte until the next keystroke", async () => {
+    mockLocked([{ unlocked: false, failures: 1, retry_after_secs: 0 }]);
+    renderApp();
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText("PIN");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveClass("border-border");
+
+    await user.type(field, "9999");
+    await user.click(screen.getByRole("button", { name: /unlock/i }));
+
+    // Read out by the live line, which says it in Alerte, fading in on the spot.
+    const status = screen.getByRole("status");
+    await waitFor(() => expect(status).toHaveTextContent("Wrong PIN"));
+    expect(status).toHaveClass("text-alert");
+    expect(within(status).getByText("Wrong PIN")).toHaveClass("animate-swap");
+    // The field takes an Alerte edge, focused as it is.
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveClass("border-alert", "focus-visible:border-alert");
+    expect(field).not.toHaveClass("border-border");
+
+    // The next keystroke clears both.
+    await user.keyboard("1");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveClass("border-border");
+    expect(field).not.toHaveClass("border-alert");
+    expect(status.textContent).toBe("");
+  });
+
   it("counts down the wait the core imposes, and refuses to try meanwhile", async () => {
     mockLocked([{ unlocked: false, failures: 3, retry_after_secs: 5 }]);
     renderApp();
@@ -4372,6 +4741,59 @@ describe("the app lock", () => {
     // the ranges of the price card, come back with the screen.
     expect(client.getQueryData(["price-table"])).toEqual(PRICE_TABLE);
     expect(client.getQueryData(["live-limits"])).toEqual(limits);
+  });
+
+  it("Ctrl+L keeps the startup answer, so the lock screen comes straight up", async () => {
+    let asked = 0;
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "startup_failure":
+          asked += 1;
+          return null;
+        case "lock_app":
+        case "set_app_pref":
+          return undefined;
+        case "get_settings":
+          return LOCKED;
+        case "app_lock":
+          return LOCKED.app_lock;
+        case "verify_app_lock":
+          return { unlocked: true, failures: 0, retry_after_secs: 0 };
+        case "list_wallets":
+          return [WALLET];
+        case "wallet_snapshot":
+          return SNAPSHOT;
+        case "utxos":
+          return [];
+        case "receive_addresses":
+          return receiveEntries(0);
+        case "fetch_price_history":
+          return PRICE_HISTORY;
+        case "price_table":
+          return PRICE_TABLE;
+        case "sync_all":
+          return { reports: [], failures: [] };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <App />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("PIN"), "1234");
+    await user.click(screen.getByRole("button", { name: /unlock/i }));
+    await screen.findByRole("navigation", { name: "Navigation" });
+
+    await user.keyboard("{Control>}l{/Control}");
+    expect(screen.queryByText("Opening vault…")).not.toBeInTheDocument();
+    await screen.findByText("Locked");
+    expect(client.getQueryData(["startup"])).toBeNull();
+    expect(asked).toBe(1);
   });
 
   it("asks the vault about its own network from the first read after an unlock", async () => {
@@ -5155,7 +5577,7 @@ describe("the date of the last sync", () => {
       expect(failed).toHaveClass("text-pending");
       expect(value.querySelector("[data-glyph='alert-triangle']")).not.toBe(null);
       const status = within(screen.getByRole("region", { name: "Watch status" }));
-      expect(status.getByText(why)).toBeInTheDocument();
+      expect(status.getByText(sentence(why))).toBeInTheDocument();
       expect(status.queryByText(/^Last synced/)).not.toBeInTheDocument();
     });
 

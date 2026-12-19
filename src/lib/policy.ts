@@ -492,29 +492,102 @@ export function policyDigest(snapshot: PolicySnapshot): PolicyDigest {
     case "multisig":
       return keysDigest(snapshot);
     case "miniscript": {
-      const { branches } = snapshot;
-      // A primary path that waits is the wallet's only way to spend:
-      // where it stands comes before any later path's. Unless nothing
-      // is known of its lock yet: then the keys are all the row can say.
-      const [primary] = branches;
-      const unsynced = primary?.state.kind === "locked" && !known(primary.state.until);
-      if (primary && !primary.spendable_now && !unsynced) {
-        if (primary.state.kind === "per_coin") {
-          const { unlocked, waiting, locked } = primary.state;
-          const total = unlocked + waiting + locked;
-          return {
-            figure: `${groupThousands(String(unlocked))} of ${groupThousands(String(total))}`,
-            label: `coin${total === 1 ? "" : "s"} unlocked`,
-          };
-        }
-        return { figure: "Spendable", label: stateWords(primary) };
+      const named = digestBranch(snapshot);
+      if (!named) return keysDigest(snapshot);
+      const { branch } = named;
+      // The first path waits: its coins are counted.
+      if (branch === snapshot.branches[0] && branch.state.kind === "per_coin") {
+        const { unlocked, waiting, locked } = branch.state;
+        const total = unlocked + waiting + locked;
+        return {
+          figure: `${groupThousands(String(unlocked))} of ${groupThousands(String(total))}`,
+          label: `coin${total === 1 ? "" : "s"} unlocked`,
+        };
       }
-      const timed = branches.find(
-        (branch) =>
-          branch.role !== "primary" && conditionKeys(branch.condition, snapshot.keys).length > 0,
-      );
-      if (timed && !unsynced) return { figure: timed.label, label: stateWords(timed) };
-      return keysDigest(snapshot);
+      return { figure: named.name, label: stateWords(branch) };
+    }
+  }
+}
+
+/** The branch the digest speaks of, under the name it gives it. */
+export interface NamedBranch {
+  name: string;
+  branch: PolicyBranch;
+}
+
+/** Which branch the digest of a Miniscript policy speaks of. A primary
+    path that waits is the wallet's only way to spend: where it stands
+    comes before any later path's, under "Spendable". Otherwise the
+    first later path with a key, under its own label. Null when the
+    keys are all the digest can say: no such path, a policy of another
+    kind, or a primary lock nothing is known of before the first sync. */
+export function digestBranch(snapshot: PolicySnapshot): NamedBranch | null {
+  if (snapshot.kind !== "miniscript") return null;
+  const { branches } = snapshot;
+  const [primary] = branches;
+  if (!primary) return null;
+  if (primary.state.kind === "locked" && !known(primary.state.until)) return null;
+  if (!primary.spendable_now) return { name: "Spendable", branch: primary };
+  const timed = branches.find(
+    (branch) =>
+      branch.role !== "primary" && conditionKeys(branch.condition, snapshot.keys).length > 0,
+  );
+  return timed ? { name: timed.label, branch: timed } : null;
+}
+
+/** The branch whose coins the UTXOs table reads: the one the digest
+    names, when the core reads it coin by coin. A branch with no lock,
+    or one a secret decides, lists no coin, and gets no column. */
+export function coinBranch(snapshot: PolicySnapshot): NamedBranch | null {
+  const named = digestBranch(snapshot);
+  return named && named.branch.coins.length > 0 ? named : null;
+}
+
+/** Whether a required absolute lock of the branch is still ahead. */
+function absoluteAhead(branch: PolicyBranch): boolean {
+  return branch.timelocks.some(
+    (timelock) =>
+      timelock.required && timelock.lock.kind === "absolute" && timelock.state.kind !== "unlocked",
+  );
+}
+
+/** Where one coin stands on a branch, in the digest's words. */
+export interface CoinWords {
+  /** The tail after the branch's name: "in 142 days", "unlocked". */
+  text: string;
+  tone: BranchTone;
+  glyph: "check" | "clock";
+}
+
+/** One coin of the wallet on the branch the digest names, in the words
+    the digest gives the nearest coin: "in 142 days", "unlocked", or
+    "locked" before the first sync. A coin whose count has not started,
+    one not in a block yet, waits the whole lock: "after 1 year", as the
+    digest says of a wallet with no coin. Null for a coin the branch
+    does not list. */
+export function coinWords(branch: PolicyBranch, outpoint: string): CoinWords | null {
+  const coin = branch.coins.find((entry) => entry.outpoint === outpoint);
+  if (!coin) return null;
+  const { state, tone } = coin;
+  switch (state.kind) {
+    case "unlocked":
+      return { text: "unlocked", tone, glyph: "check" };
+    case "locked":
+      return {
+        text: known(state.until) ? `in ${remainingTime(state.until)}` : "locked",
+        tone,
+        glyph: "clock",
+      };
+    case "waiting": {
+      // The whole relative wait is what is left only when no absolute
+      // lock the branch needs still stands: one further off keeps the
+      // coin longer, and the core does not say by how much.
+      const wait = absoluteAhead(branch) ? 0 : relativeWait(branch);
+      return {
+        text: wait > 0 ? `after ${durationWords(wait)}` : "waiting for a block",
+        tone,
+        glyph: "clock",
+      };
     }
   }
 }

@@ -5,9 +5,11 @@ import { Button } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { OnionIcon } from "../../components/icons/OnionIcon";
 import type { TorMode, TorRoute, TorSettings, TorStatus } from "../../lib/ipc";
-import { ipc, isCommandError } from "../../lib/ipc";
-import { keys } from "../../state/queries";
+import { ipc, plainMessage } from "../../lib/ipc";
+import { torLine } from "../../lib/torLine";
+import { keys, useTorActivity } from "../../state/queries";
 import { FieldLabel, SectionCard, Segmented } from "./primitives";
+import { sentence } from "../../lib/sentence";
 
 /** The Tor modes as the settings name them. */
 const TOR_MODES: { value: TorMode; label: string }[] = [
@@ -24,9 +26,10 @@ const HINT: Record<TorMode, string> = {
 
 /** The price takes the route of the syncs, as the update check does:
     the core sends it through Tor as soon as a backend, on any network,
-    is an onion address, and not at all while Tor cannot be had. */
+    goes through Tor (an onion address, or Automatic through Tor), and
+    not at all while Tor cannot be had. */
 export const PRICE_ROUTE =
-  "When a backend is a .onion address, the price goes through Tor too, or is not fetched while Tor is out of reach.";
+  "When a backend goes through Tor, the price does too, or is not fetched while Tor is out of reach.";
 
 /** What the card says of a proxy on this machine that another account
     runs, or that Gerfaut cannot tell the owner of, or null when there
@@ -59,7 +62,8 @@ export function proxyOwnerNote(
   return null;
 }
 
-/** The settings card for how `.onion` backends reach Tor. */
+/** The settings card for how backends reach Tor: a `.onion` address,
+    or Automatic through Tor. */
 export function TorSection({ tor }: { tor: TorSettings }) {
   const client = useQueryClient();
   const [proxy, setProxy] = useState(tor.socks_proxy ?? "");
@@ -76,7 +80,7 @@ export function TorSection({ tor }: { tor: TorSettings }) {
     mutationFn: (next: TorSettings) => ipc.setTorSettings(next),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.settings });
-      void client.invalidateQueries({ queryKey: ["tor-status"] });
+      void client.invalidateQueries({ queryKey: keys.torStatus });
     },
   });
 
@@ -85,19 +89,20 @@ export function TorSection({ tor }: { tor: TorSettings }) {
     onSuccess: (found) => {
       setRoute(found);
       setProblem(null);
-      void client.invalidateQueries({ queryKey: ["tor-status"] });
     },
     onError: (error) => {
       setRoute(null);
-      setProblem(isCommandError(error) ? error.message : String(error));
+      setProblem(sentence(plainMessage(error)));
     },
+    // Either way the transport may have moved: read it again now.
+    onSettled: () => void client.invalidateQueries({ queryKey: keys.torStatus }),
   });
 
   // Read on demand: nothing is probed or started until asked. While a
   // connection is being tried, the status is polled every second so a
   // first start of the built-in client reads as progress, not as a hang.
   const status = useQuery({
-    queryKey: ["tor-status"],
+    queryKey: keys.torStatus,
     queryFn: ipc.torStatus,
     refetchInterval: connect.isPending ? 1000 : false,
   });
@@ -111,17 +116,35 @@ export function TorSection({ tor }: { tor: TorSettings }) {
   // Read out in steps of ten: the line is a live region, and one fed
   // every second would have a screen reader say every step of the way.
   const progress = Math.floor((status.data?.bootstrap_percent ?? 0) / 10) * 10;
+  // What the connections do now, as the sidebar row says it: from the
+  // transport, never from a client that runs or a test that went
+  // through. A built-in Tor still up after the backend left it says
+  // nothing of where the syncs go. Left out only where a line below
+  // already says it: the start being counted, or the failure of the
+  // test just run, which the core words a little differently.
+  const activity = useTorActivity().data;
+  const said =
+    (starting && activity?.state === "connecting") ||
+    (connect.isError && activity?.state === "failed");
+  const now = activity && !said ? torLine(activity).detail : null;
 
   const apply = (next: Partial<TorSettings>) => {
     setRoute(null);
     setProblem(null);
+    // The test's outcome goes with its lines: a refused save says its
+    // own failure, and the transport's is said again above it.
+    connect.reset();
     if (next.mode) setMode(next.mode);
+    // The proxy is the one the field shows: a mode picked right after
+    // typing one goes with it, even before the vault has answered the
+    // save that leaving the field made.
+    const typed = proxy.trim();
     save.mutate(
-      { mode, socks_proxy: tor.socks_proxy, ...next },
+      { mode, socks_proxy: typed === "" ? null : typed, ...next },
       {
         onError: (error) => {
           setMode(tor.mode);
-          setProblem(isCommandError(error) ? error.message : String(error));
+          setProblem(sentence(plainMessage(error)));
         },
       },
     );
@@ -129,11 +152,11 @@ export function TorSection({ tor }: { tor: TorSettings }) {
 
   return (
     <div>
-      <SectionCard icon={<OnionIcon size={18} />} title="Tor">
+      <SectionCard icon={<OnionIcon size={20} />} title="Tor">
         <p className="max-w-[65ch] text-pretty font-ui text-sm text-muted">
           {embedded
-            ? "An address ending in .onion goes through Tor."
-            : "An address ending in .onion goes through Tor. This build has no Tor of its own: start Tor or the Tor Browser first."}{" "}
+            ? "A .onion address goes through Tor, and so do the public servers with Through Tor on."
+            : "A .onion address goes through Tor, and so do the public servers with Through Tor on. This build has no Tor of its own: start Tor or the Tor Browser first."}{" "}
           {PRICE_ROUTE}
         </p>
 
@@ -176,6 +199,11 @@ export function TorSection({ tor }: { tor: TorSettings }) {
             </div>
           )}
 
+          {now && (
+            <p data-tor-now={activity?.state} className="font-ui text-xs text-muted">
+              {now}
+            </p>
+          )}
           {route && (
             <p className="font-ui text-xs text-muted">
               Reached through the {route.via === "system" ? "system Tor" : "built-in Tor"}.
@@ -197,8 +225,13 @@ export function TorSection({ tor }: { tor: TorSettings }) {
           )}
 
           <div>
-            <Button variant="primary" busy={connect.isPending} onClick={() => connect.mutate()}>
-              {connect.isPending ? "Connecting…" : "Test the connection"}
+            <Button
+              variant="primary"
+              busy={connect.isPending}
+              busyLabel="Connecting…"
+              onClick={() => connect.mutate()}
+            >
+              Test the connection
             </Button>
           </div>
         </div>

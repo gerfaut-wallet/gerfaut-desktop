@@ -1,6 +1,6 @@
 // Server-state hooks. One place defines cache keys and invalidation.
 
-import type { FetchStatus, QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import {
   useMutation,
   useQuery,
@@ -14,12 +14,16 @@ import type {
   LockKind,
   Network,
   ParsedInput,
+  PriceHistory,
+  PriceQuote,
   PriceRange,
+  PriceReading,
+  PriceSource,
   SyncReport,
   WalletIconId,
   WalletMeta,
 } from "../lib/ipc";
-import { errorMessage, failureMessage, ipc, isCommandError, isFalseProof } from "../lib/ipc";
+import { errorMessage, failureMessage, ipc, isCommandError, isFalseProof, isKind } from "../lib/ipc";
 import { syncTicket } from "../lib/syncState";
 import type { SyncOutcomes } from "../lib/syncState";
 import { useUi } from "./store";
@@ -31,11 +35,23 @@ import { useUi } from "./store";
 export const keys = {
   settings: ["settings"] as const,
   wallets: (network?: Network) => ["wallets", network ?? "all"] as const,
+  /** Under the wallets of the network: read again whenever they are. */
+  totalBalance: (network: Network) => ["wallets", network, "total"] as const,
   snapshot: (id: string) => ["snapshot", id] as const,
   utxos: (id: string) => ["utxos", id] as const,
   policy: (id: string) => ["policy", id] as const,
+  /** Every transaction of a wallet: the prefix of `txDetail`. */
+  tx: (id: string) => ["tx", id] as const,
   txDetail: (id: string, txid: string) => ["tx", id, txid] as const,
   receive: (id: string) => ["receive", id] as const,
+  addresses: (id: string) => ["addresses", id] as const,
+  /** The last transactions sent on a network, newest first. */
+  recentBroadcasts: (network: Network) => ["recent-broadcasts", network] as const,
+  broadcastStatus: (network: Network, hex: string | null) =>
+    ["broadcast-status", network, hex ?? "none"] as const,
+  torStatus: ["tor-status"] as const,
+  /** Under the Tor status: a change of the Tor settings reads it again. */
+  torActivity: ["tor-status", "activity"] as const,
   liveStatus: ["live-status"] as const,
   /** Constants of the build, which say nothing of the vault: the lock
       keeps them in the cache. */
@@ -93,6 +109,32 @@ export function useWallets(network?: Network, enabled = true) {
   });
 }
 
+/** What the wallets of the network hold together, each coin once. */
+export function useTotalBalance(network: Network, enabled = true) {
+  return useQuery({
+    queryKey: keys.totalBalance(network),
+    queryFn: () => ipc.totalBalance(network),
+    enabled,
+  });
+}
+
+/** How often the Tor indicator is read again: often while Tor is being
+    reached, since that is when it moves, and every few seconds
+    otherwise, which also catches a sync starting Tor. */
+const TOR_ACTIVITY_EVERY_MS = { connecting: 1_000, otherwise: 5_000 } as const;
+
+/** Whether the connections go through Tor right now. */
+export function useTorActivity() {
+  return useQuery({
+    queryKey: keys.torActivity,
+    queryFn: ipc.torActivity,
+    refetchInterval: (query) =>
+      query.state.data?.state === "connecting"
+        ? TOR_ACTIVITY_EVERY_MS.connecting
+        : TOR_ACTIVITY_EVERY_MS.otherwise,
+  });
+}
+
 export function useSnapshot(id: string | null) {
   return useQuery({
     queryKey: keys.snapshot(id ?? "none"),
@@ -139,27 +181,31 @@ export function useReceiveAddresses(id: string | null, lookahead: number) {
   });
 }
 
+/** The cached reads of one wallet, or of every wallet without `id`:
+    what changes when chain state moves, and what goes with the wallet.
+    Timelocks are among them, read against the tip and the coins, and
+    the receive address, which a sync can mark as used. */
+export function walletKeys(id?: string): QueryKey[] {
+  if (id === undefined) {
+    return [["snapshot"], ["utxos"], ["policy"], ["tx"], ["receive"], ["addresses"]];
+  }
+  return [
+    keys.snapshot(id),
+    keys.utxos(id),
+    keys.policy(id),
+    keys.tx(id),
+    keys.receive(id),
+    keys.addresses(id),
+  ];
+}
+
 /** Invalidates everything that changes when chain state moves. */
 export function useInvalidateWallet() {
   const client = useQueryClient();
   return (id?: string) => {
     void client.invalidateQueries({ queryKey: ["wallets"] });
-    if (id) {
-      void client.invalidateQueries({ queryKey: keys.snapshot(id) });
-      void client.invalidateQueries({ queryKey: keys.utxos(id) });
-      // Timelocks are read against the tip and the coins: both moved.
-      void client.invalidateQueries({ queryKey: keys.policy(id) });
-      void client.invalidateQueries({ queryKey: ["tx", id] });
-      // A sync can mark the shown receive address as used.
-      void client.invalidateQueries({ queryKey: keys.receive(id) });
-      void client.invalidateQueries({ queryKey: ["addresses", id] });
-    } else {
-      void client.invalidateQueries({ queryKey: ["snapshot"] });
-      void client.invalidateQueries({ queryKey: ["utxos"] });
-      void client.invalidateQueries({ queryKey: ["policy"] });
-      void client.invalidateQueries({ queryKey: ["tx"] });
-      void client.invalidateQueries({ queryKey: ["receive"] });
-      void client.invalidateQueries({ queryKey: ["addresses"] });
+    for (const key of walletKeys(id || undefined)) {
+      void client.invalidateQueries({ queryKey: key });
     }
   };
 }
@@ -330,9 +376,24 @@ export function useSyncAll(): (network: Network, how?: { quiet?: boolean }) => v
   );
 }
 
+/** Keeps a shown receive address revealed. The upcoming addresses and
+    the audit list both change: it now counts as handed out. */
+export function useRevealReceiveAddress() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, index }: { id: string; index: number }) =>
+      ipc.revealReceiveAddress(id, index),
+    onSuccess: (_answer, { id }) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: keys.receive(id) }),
+        client.invalidateQueries({ queryKey: keys.addresses(id) }),
+      ]),
+  });
+}
+
 export function useAddressList(id: string | null) {
   return useQuery({
-    queryKey: ["addresses", id ?? "none"],
+    queryKey: keys.addresses(id ?? "none"),
     queryFn: () => ipc.addressList(id!),
     enabled: id !== null,
   });
@@ -346,9 +407,9 @@ export function useExportCsv() {
 }
 
 /** Whether a price was not asked because Tor is required and cannot
-    be had: with an onion backend the core sends nothing in the clear. */
+    be had: with a backend through Tor the core sends nothing in the clear. */
 export function torDown(error: unknown): boolean {
-  return isCommandError(error) && error.kind === "tor";
+  return isKind(error, "tor");
 }
 
 /** Asked whatever the webview thinks of the network. The request is a
@@ -368,15 +429,25 @@ export function usePriceTable() {
   });
 }
 
-/** Current BTC price, by the currency and source of the preferences,
-    asked again at the core's cadence while fiat display is on. The key
-    carries what the price is asked by, which the store only takes once
-    the vault stored it: a new key is a price the core asks by it. */
+/** The query key of the current price: what the price is asked by. */
+const priceKey = (source: PriceSource, currency: FiatCurrency) =>
+  ["price", source, currency] as const;
+
+/** Current BTC price reading, by the currency and source of the
+    preferences, asked again at the core's cadence while fiat display
+    is on. The key carries what the price is asked by, which the store
+    only takes once the vault stored it: a new key is a price the core
+    asks by it.
+
+    No retry here: a source that fails is answered by the core, which
+    keeps the last quote, spaces its asks and honours a rate limit. A
+    second request a second after a failure was a burst against that
+    very limit. */
 export function useFiatRate() {
   const { fiatEnabled, fiatSource, fiatCurrency } = useUi();
   const every = usePriceTable().data?.refresh_secs;
   return useQuery({
-    queryKey: ["price", fiatSource, fiatCurrency],
+    queryKey: priceKey(fiatSource, fiatCurrency),
     queryFn: () => ipc.fetchPrice(),
     enabled: fiatEnabled,
     networkMode: PRICE_NETWORK_MODE,
@@ -384,25 +455,69 @@ export function useFiatRate() {
     // Fresh for a little less than the cadence, so the next turn of
     // the clock always asks.
     staleTime: every === undefined ? 0 : every * 1000 - 5_000,
-    retry: 1,
+    retry: false,
   });
 }
 
-/** The answer a price display may use: the last one, while the last
-    request for it went through, and in the currency chosen. A failed
-    refresh keeps the answer before it in the cache, and showing it
-    would price every amount at a rate of an hour ago with nothing to
-    say so; a quote in another currency would put a dollar figure
-    behind a euro sign. A refresh held back offline is no better: it
-    keeps the old answer as if it had just come. Either way the display
-    shows no price, as the settings say it will. */
-export function liveAnswer<T extends { currency: FiatCurrency }>(
-  query: { isError: boolean; data: T | undefined; fetchStatus: FetchStatus },
+/** The reading a price display may use: the core's last one. A call
+    that failed is no source trouble (those are in the reading) but the
+    core refusing to answer, and the reading before it is no longer
+    aged by the core: none then. */
+export function priceReading(query: {
+  isError: boolean;
+  data: PriceReading | undefined;
+}): PriceReading | null {
+  return query.isError ? null : (query.data ?? null);
+}
+
+/** The quote an amount may be priced with: the reading's, fresh or
+    kept, and in the currency chosen, or a dollar figure would sit
+    behind a euro sign. The core keeps a quote six hours at most, so
+    the app does not age it. */
+export function quoteOf(
+  reading: PriceReading | null,
   currency: FiatCurrency,
-): T | null {
-  if (query.isError || query.fetchStatus === "paused") return null;
-  if (!query.data || query.data.currency !== currency) return null;
-  return query.data;
+): PriceQuote | null {
+  if (!reading || reading.state === "missing") return null;
+  return reading.quote.currency === currency ? reading.quote : null;
+}
+
+/** The settings' "Try again": the source asked now, its reading put in
+    place of the current one. A call that fails leaves the reading
+    before it. The key is taken when pressed, so a reading never lands
+    under a currency chosen meanwhile. */
+export function useRetryPrice() {
+  const client = useQueryClient();
+  const { fiatSource, fiatCurrency } = useUi();
+  const mutation = useMutation({
+    mutationFn: (_key: ReturnType<typeof priceKey>) => ipc.retryPrice(),
+    onSuccess: (reading, key) => client.setQueryData(key, reading),
+  });
+  const retry = useCallback(
+    () => mutation.mutate(priceKey(fiatSource, fiatCurrency)),
+    [mutation.mutate, fiatSource, fiatCurrency],
+  );
+  return { retry, isPending: mutation.isPending };
+}
+
+/** The series the price card may show. A refresh that fails keeps the
+    series before it in the cache: it stays on screen while it is the
+    chosen currency's and source's and younger than what the core keeps
+    a quote (`keep_secs`), and says it is `kept`, so the card can date
+    it. Older, it would read as today's price. */
+export function shownSeries(
+  query: { isError: boolean; data: PriceHistory | undefined },
+  chosen: { currency: FiatCurrency; source: PriceSource },
+  keepSecs: number | undefined,
+  nowMs: number,
+): { series: PriceHistory; kept: boolean } | null {
+  const series = query.data;
+  if (!series || series.currency !== chosen.currency || series.source !== chosen.source) {
+    return null;
+  }
+  if (!query.isError) return { series, kept: false };
+  if (keepSecs === undefined || nowMs / 1000 - series.at >= keepSecs) return null;
+  return { series, kept: true };
 }
 
 /** Price series for the overview chart, from the configured source in
@@ -410,7 +525,7 @@ export function liveAnswer<T extends { currency: FiatCurrency }>(
  *
  *  `enabled` is the fiat setting and nothing else. A price request is a
  *  request to a third party from this machine at the moment Gerfaut
- *  opened, in the clear unless a backend is a `.onion` address, when
+ *  opened, in the clear unless a backend goes through Tor, when
  *  the core sends it through Tor. Fiat display is off by default
  *  because of exactly that, so the chart asks for nothing until the
  *  setting says yes. */
@@ -422,7 +537,9 @@ export function usePriceHistory(range: PriceRange, enabled: boolean) {
     enabled,
     networkMode: PRICE_NETWORK_MODE,
     staleTime: range === "day" ? 5 * 60_000 : 30 * 60_000,
-    retry: 1,
+    // The core spaces asks to a source that fails, and refuses a
+    // series outright while the source asked to wait.
+    retry: false,
   });
 }
 
@@ -434,9 +551,6 @@ export function usePreviewTransaction() {
   });
 }
 
-/** The last transactions sent on a network, newest first. */
-const recentBroadcastsKey = (network: Network) => ["recent-broadcasts", network] as const;
-
 /** Sends a ready transaction through the configured backend. The vault
     keeps what the network took, so the list of past broadcasts is read
     again. */
@@ -446,7 +560,7 @@ export function useBroadcastTransaction() {
     mutationFn: (args: { network: Network; hex: string }) =>
       ipc.broadcastTransaction(args.network, args.hex),
     onSuccess: (_, args) => {
-      void client.invalidateQueries({ queryKey: recentBroadcastsKey(args.network) });
+      void client.invalidateQueries({ queryKey: keys.recentBroadcasts(args.network) });
     },
   });
 }
@@ -456,7 +570,7 @@ export function useBroadcastTransaction() {
     answered offline too, where the default would hold it back. */
 export function useRecentBroadcasts(network: Network) {
   return useQuery({
-    queryKey: recentBroadcastsKey(network),
+    queryKey: keys.recentBroadcasts(network),
     queryFn: () => ipc.recentBroadcasts(network),
     networkMode: "always",
   });
@@ -469,7 +583,7 @@ export function useForgetBroadcast(network: Network) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (txid: string) => ipc.forgetBroadcast(txid),
-    onSettled: () => client.invalidateQueries({ queryKey: recentBroadcastsKey(network) }),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.recentBroadcasts(network) }),
   });
 }
 
@@ -477,7 +591,7 @@ export function useForgetBroadcast(network: Network) {
     stopping once it has confirmed. */
 export function useTransactionStatus(network: Network, hex: string | null) {
   return useQuery({
-    queryKey: ["broadcast-status", network, hex ?? "none"],
+    queryKey: keys.broadcastStatus(network, hex),
     queryFn: () => ipc.transactionStatus(network, hex!),
     enabled: hex !== null,
     refetchInterval: (query) => (query.state.data?.standing === "confirmed" ? false : 30_000),
@@ -503,18 +617,15 @@ export function useAddWallet() {
     transaction and sync state. The transactions sent on the network
     are read again, as the vault drops the ones that touched it. */
 export function forgetWallet(client: QueryClient, id: string): void {
-  for (const key of [
-    keys.snapshot(id),
-    keys.utxos(id),
-    keys.policy(id),
-    keys.receive(id),
-    ["tx", id],
-    ["addresses", id],
-  ]) {
+  for (const key of walletKeys(id)) {
     client.removeQueries({ queryKey: key });
   }
-  client.setQueriesData<WalletMeta[]>({ queryKey: ["wallets"] }, (list) =>
-    list?.filter((wallet) => wallet.id !== id),
+  // Lists only: the network's total sits under the same prefix, and is
+  // read again with the wallets.
+  client.setQueriesData<unknown>({ queryKey: ["wallets"] }, (held: unknown) =>
+    Array.isArray(held)
+      ? (held as WalletMeta[]).filter((wallet) => wallet.id !== id)
+      : held,
   );
   client.removeQueries({ queryKey: ["recent-broadcasts"] });
   client.removeQueries({ queryKey: ["broadcast-status"] });
@@ -582,11 +693,21 @@ export function useReorderWallets() {
   });
 }
 
+/** After a change of what the connections reach (a backend, the
+    network, a restore): the settings, and whether they go through Tor,
+    read again at once. The indicators would catch up within seconds,
+    and those seconds would say Tor of connections that already go out
+    without it. */
+export function afterRouteChange(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: keys.settings });
+  void client.invalidateQueries({ queryKey: keys.torStatus });
+}
+
 export function useSetActiveNetwork() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (network: Network) => ipc.setActiveNetwork(network),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.settings }),
+    onSuccess: () => afterRouteChange(client),
   });
 }
 
@@ -608,7 +729,7 @@ export function useSetBackend() {
   return useMutation({
     mutationFn: (args: { network: Network; config: BackendConfig }) =>
       ipc.setBackend(args.network, args.config),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.settings }),
+    onSuccess: () => afterRouteChange(client),
   });
 }
 
@@ -625,7 +746,7 @@ export function useSetBackendTrusting() {
   return useMutation({
     mutationFn: (args: { network: Network; config: BackendConfig; url: string; fingerprint: string }) =>
       ipc.setBackendTrusting(args.network, args.config, args.url, args.fingerprint),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.settings }),
+    onSuccess: () => afterRouteChange(client),
   });
 }
 

@@ -85,6 +85,7 @@ function branch(
     state,
     spendable_now: state.kind === "spendable_now",
     tone,
+    coins: [],
   };
 }
 

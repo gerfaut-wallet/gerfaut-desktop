@@ -80,7 +80,7 @@ export function StatusPill({ status, confirmations }: { status: TxStatus; confir
         </Pill>
       );
     case "counting": {
-      const spoken = `${state.confirmations} of ${SETTLED} confirmations`;
+      const spoken = spokenStatus(status, confirmations);
       return (
         <Pill tone="confirmed" title={spoken} icon={<ConfirmationPie parts={state.confirmations} />}>
           {/* Positioned, so the hidden sentence stays in its pill: placed
@@ -105,24 +105,22 @@ export function StatusPill({ status, confirmations }: { status: TxStatus; confir
   }
 }
 
-/** The standing of a row in a list. A transaction six blocks deep has
-    nothing left to say: a check in the muted colour, its word kept for
-    a screen reader and for the pointer. The pill, and its colour, are
-    for what still moves: "Pending", then the count of confirmations
-    on the way to six. A list of three hundred settled rows was three
-    hundred green pills, and the one amber one did not stand out. */
-export function RowStatus({ status, confirmations }: { status: TxStatus; confirmations: number }) {
-  if (standing(status, confirmations).kind !== "settled") {
-    return <StatusPill status={status} confirmations={confirmations} />;
+/** Whether a transaction has nothing left to say: six blocks deep, by
+    the same reading as the pill's check. */
+export function isSettled(status: TxStatus, confirmations: number): boolean {
+  return standing(status, confirmations).kind === "settled";
+}
+
+/** A transaction's standing as a screen reader hears it, the words of
+    the pill: "Pending", "3 of 6 confirmations", "Confirmed". */
+export function spokenStatus(status: TxStatus, confirmations: number): string {
+  const state = standing(status, confirmations);
+  switch (state.kind) {
+    case "pending":
+      return "Pending";
+    case "counting":
+      return `${state.confirmations} of ${SETTLED} confirmations`;
+    case "settled":
+      return "Confirmed";
   }
-  return (
-    // Positioned, so the hidden word stays in its row: placed from the
-    // page instead, the words of the rows below the fold of a list that
-    // scrolls in its card made the page scroll too. A box of its own
-    // rather than a word in a line, so a table cell centres it too.
-    <span title="Confirmed" className="relative flex w-fit shrink-0 items-center text-muted">
-      <Check size={14} strokeWidth={2} aria-hidden data-glyph="check" />
-      <span className="sr-only">Confirmed</span>
-    </span>
-  );
 }

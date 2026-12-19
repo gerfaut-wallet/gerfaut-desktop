@@ -89,7 +89,7 @@ function fold(branches: TxBranch[], side: Side): Row[] {
     : rest.reduce((total, branch) => total + (branch.amount ?? 0), 0);
   return [
     ...branches.slice(0, MAX_ROWS - 1).map((branch): Row => ({ kind: "branch", branch })),
-    { kind: "more", count: rest.length, amount, isMine: rest.some((b) => b.isMine), side },
+    { kind: "more", count: rest.length, amount, isMine: rest.every((b) => b.isMine), side },
   ];
 }
 
@@ -101,7 +101,7 @@ function rowIsMine(row: Row): boolean {
   return row.kind === "branch" ? row.branch.isMine : row.isMine;
 }
 
-/** An outpoint keeps its index: `a1b2c3d4...9fz:0`. Two inputs can carry
+/** An outpoint keeps its index: `a1b2c3d4…9fz:0`. Two inputs can carry
     the same address, never the same outpoint, so the index is the half
     that names it. Anything else is truncated in the middle. */
 export function shortenBranchLabel(label: string, head: number, tail: number): string {

@@ -85,7 +85,7 @@ describe("TxDiagram", () => {
 
     // The input is named by its outpoint, index kept: an address does
     // not name one input among several.
-    expect(side("Inputs").getByTitle(TXID + ":0")).toHaveTextContent(/^0123456789\.\.\.abcdef:0$/);
+    expect(side("Inputs").getByTitle(TXID + ":0")).toHaveTextContent(/^0123456789…abcdef:0$/);
     expect(side("Inputs").getByText("0.00150210 BTC")).toBeInTheDocument();
     expect(side("Outputs").getByTitle(THEIRS)).toBeInTheDocument();
     expect(side("Outputs").getByText("0.00050000 BTC")).toBeInTheDocument();
@@ -207,6 +207,27 @@ describe("TxDiagram", () => {
     expect(side("Outputs").getByText("0.00012000 BTC")).toBeInTheDocument();
   });
 
+  it("tints a folded box as this wallet's only when every branch in it is", () => {
+    const folded = (mine: (index: number) => boolean) => {
+      const inputs = Array.from({ length: 12 }, (_, index) =>
+        branch({ label: `${TXID}:${index}`, amount: 1_000, isMine: mine(index) }),
+      );
+      const view = render(
+        <TxDiagram inputs={inputs} outputs={[branch({ amount: 10_000 })]} feeSats={null} />,
+      );
+      const row = side("Inputs").getByRole("listitem", {
+        name: /^Folded rows, \+3 more inputs/,
+      });
+      const tinted = row.classList.contains("border-primary/40");
+      view.unmount();
+      return tinted;
+    };
+
+    // One of the three folded inputs is the wallet's: the other two are not.
+    expect(folded((index) => index === 11)).toBe(false);
+    expect(folded((index) => index >= 9)).toBe(true);
+  });
+
   it("adds nothing up when a folded branch is worth nobody knows what", () => {
     const inputs = Array.from({ length: 12 }, (_, index) =>
       branch({ label: `${TXID}:${index}`, amount: index === 11 ? null : 1_000 }),
@@ -286,11 +307,11 @@ describe("TxDiagram", () => {
 
 describe("shortenBranchLabel", () => {
   it("keeps the index of an outpoint, which is what names it", () => {
-    expect(shortenBranchLabel(`${TXID}:12`, 10, 6)).toBe("0123456789...abcdef:12");
+    expect(shortenBranchLabel(`${TXID}:12`, 10, 6)).toBe("0123456789…abcdef:12");
   });
 
   it("truncates anything else in the middle", () => {
-    expect(shortenBranchLabel(THEIRS, 10, 6)).toBe("tb1qrp33g0...ccfmv3");
+    expect(shortenBranchLabel(THEIRS, 10, 6)).toBe("tb1qrp33g0…ccfmv3");
   });
 
   it("leaves a label short enough to fit alone", () => {

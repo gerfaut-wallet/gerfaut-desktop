@@ -1,7 +1,8 @@
+import { SpinIcon } from "../../components/SpinIcon";
 import { CircleCheck, LoaderCircle, ScanLine, Server } from "lucide-react";
 import { clsx } from "clsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref, RefObject } from "react";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { Notice } from "../../components/Notice";
@@ -9,9 +10,10 @@ import { ScanQrModal } from "../../components/ScanQrModal";
 import { Select } from "../../components/Select";
 import { OnionIcon } from "../../components/icons/OnionIcon";
 import { NETWORK_LABEL, groupThousands } from "../../lib/format";
-import { PRIVATE_KEY_NOT_A_SERVER, ipc, isCommandError, materialRefusal } from "../../lib/ipc";
+import { PRIVATE_KEY_NOT_A_SERVER, ipc, isKind, materialRefusal } from "../../lib/ipc";
 import type { BackendCheck, BackendConfig, Network, PublicServer, Settings } from "../../lib/ipc";
 import {
+  cancelBackendTest,
   clearBackendRefusal,
   clearBackendTest,
   refuseBackend,
@@ -25,10 +27,11 @@ import {
   usePublicServers,
   useSetBackendTrusting,
 } from "../../state/queries";
-import { isOwnNode, useLiveLimits } from "../../state/live";
+import { isOverTor, isOwnNode, useLiveLimits } from "../../state/live";
 import { useUi } from "../../state/store";
 import { CertificateDialog, SHELL_Z } from "./CertificatesSection";
-import { FieldLabel, SectionCard, Toggle } from "./primitives";
+import { FieldLabel, SectionCard, SettingRow, Toggle } from "./primitives";
+import { sentence } from "../../lib/sentence";
 
 /** The chains a workspace can watch, each with a word on what it is. */
 export const NETWORKS: { value: Network; label: string; hint: string }[] = [
@@ -37,6 +40,10 @@ export const NETWORKS: { value: Network; label: string; hint: string }[] = [
   { value: "testnet4", label: NETWORK_LABEL.testnet4, hint: "Public test network" },
   { value: "regtest", label: NETWORK_LABEL.regtest, hint: "Local development chain" },
 ];
+
+/** Under "Through Tor", whatever its state: the same words on the phone. */
+export const THROUGH_TOR_HINT =
+  "The same servers, at their .onion addresses: syncs, Live watch, price and update checks. Without Tor, nothing goes out.";
 
 // --- electrum url helpers ----------------------------------------------
 
@@ -72,7 +79,19 @@ export function isPlainHttp(url: string): boolean {
     return false;
   }
   if (parsed.protocol !== "http:") return false;
-  return !parsed.hostname.toLowerCase().replace(/\.$/, "").endsWith(".onion");
+  return !isOnionHost(parsed.hostname);
+}
+
+/** Whether a host is a Tor hidden service, which Tor carries encrypted
+    whatever runs inside. */
+function isOnionHost(host: string): boolean {
+  return host.trim().toLowerCase().replace(/\.$/, "").endsWith(".onion");
+}
+
+/** Whether an Electrum server is read in the clear: TLS off, outside
+    Tor. An onion with TLS off is not: Tor already encrypts it. */
+export function isPlainElectrum(host: string, tls: boolean): boolean {
+  return !tls && !isOnionHost(host);
 }
 
 export function buildElectrumUrl(host: string, port: string, tls: boolean): string {
@@ -124,10 +143,19 @@ export function BackendSection({
   const [host, setHost] = useState(initialElectrum.host);
   const [port, setPort] = useState(initialElectrum.port);
   const [tls, setTls] = useState(initialElectrum.tls);
+  // An empty form's switch follows the typed address, read the way a
+  // scanned one is, until the person sets it: then it is theirs. A
+  // stored server or a scan sets it too.
+  const [tlsFollows, setTlsFollows] = useState(seed.type !== "custom_electrum");
+  /** Why the address turned the switch off, while it stays so. */
+  const [tlsNote, setTlsNote] = useState<string | null>(null);
   // Read from the stored backend and sent back with every save: the
   // core leaves it out while off, so a form that rebuilt the config
   // without it would turn it off each time the address is saved.
   const [ownNode, setOwnNode] = useState(isOwnNode(seed));
+  // Automatic through Tor: kept the same way, and kept while a named
+  // server is tried in the list, so going back to Automatic finds it.
+  const [overTor, setOverTor] = useState(isOverTor(seed));
   const inspect = useInspectCertificate();
   const [scanOpen, setScanOpen] = useState(false);
   // Why the core refused the last code read, in its own words.
@@ -176,12 +204,65 @@ export function BackendSection({
     setHost(electrum.host);
     setPort(electrum.port);
     setTls(electrum.tls);
+    setTlsFollows(config.type !== "custom_electrum");
+    setTlsNote(null);
     setOwnNode(isOwnNode(config));
+    setOverTor(isOverTor(config));
     setOnion(false);
     // `shown` reads the store as it stands, and the settings through
     // these two: nothing else to follow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [network, settings.backends]);
+
+  // The core reads host and port as it reads a scanned address with no
+  // scheme: a port that conventionally runs in the clear, or an onion,
+  // turns TLS off. A host it does not read as an address (a bare name
+  // such as `umbrel`, half a name, an IPv6 literal out of its brackets)
+  // leaves the port to decide alone. With no port to read either, or a
+  // host holding a scheme of its own, the switch goes back on, as the
+  // empty form had it: a reason given for an address since changed
+  // would no longer be true. An answer about an address since retyped
+  // is dropped.
+  useEffect(() => {
+    if (!tlsFollows) return;
+    const typedHost = host.trim();
+    const typedPort = port.trim();
+    const unfollowed = () => {
+      setTls(true);
+      setTlsNote(null);
+    };
+    if (!typedHost || !/^\d+$/.test(typedPort) || typedHost.includes("://")) {
+      unfollowed();
+      return;
+    }
+    let stale = false;
+    const read = (address: string) =>
+      ipc.parseBackend(address).then(
+        (backend) =>
+          backend.kind === "electrum" && backend.port === Number(typedPort) ? backend : null,
+        () => null,
+      );
+    void read(`${typedHost}:${typedPort}`)
+      .then((backend) => backend ?? read(`electrum.invalid:${typedPort}`))
+      .then((backend) => {
+        if (stale) return;
+        if (!backend) {
+          unfollowed();
+          return;
+        }
+        setTls(backend.tls);
+        setTlsNote(
+          backend.tls
+            ? null
+            : backend.onion
+              ? "TLS turned off: Tor already encrypts the connection to an onion server."
+              : `TLS turned off: port ${typedPort} usually runs without it.`,
+        );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [host, port, tlsFollows]);
 
   const valid =
     kind === "public_esplora" ||
@@ -205,13 +286,18 @@ export function BackendSection({
     storedId !== "" &&
     publicServer === storedId &&
     !known;
+  /** Automatic is what the list shows: the only choice Tor goes with. */
+  const automatic = !chosen && !retiredChosen;
 
-  /** What the form describes right now. The switch goes with every
-      custom server, in the form the core stores: there while on, left
-      out while off. */
+  /** What the form describes right now. Each switch goes with its own
+      choice, in the form the core stores: there while on, left out
+      while off. A named server never goes through Tor. */
   const draft = (): BackendConfig => {
-    if (kind === "public_esplora")
-      return chosen ? { type: "public_esplora", server: chosen } : { type: "public_esplora" };
+    if (kind === "public_esplora") {
+      if (chosen) return { type: "public_esplora", server: chosen };
+      if (automatic && overTor) return { type: "public_esplora", tor: true };
+      return { type: "public_esplora" };
+    }
     const mine = ownNode ? { own_node: true } : {};
     if (kind === "custom_esplora") return { type: "custom_esplora", url: esploraUrl.trim(), ...mine };
     return { type: "custom_electrum", url: buildElectrumUrl(host, port, tls), ...mine };
@@ -252,10 +338,12 @@ export function BackendSection({
       setHost(backend.host.includes(":") ? `[${backend.host}]` : backend.host);
       setPort(backend.port === null ? "" : String(backend.port));
       setTls(backend.tls);
+      setTlsFollows(false);
+      setTlsNote(null);
     } catch (error) {
       // Pointing the wrong QR at it is the likely slip, so the refusal
       // names what was read instead; a private key in this screen's words.
-      setScanError(materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER));
+      setScanError(sentence(materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER)));
     }
   };
 
@@ -266,7 +354,7 @@ export function BackendSection({
     try {
       await onSave(config);
     } catch (error) {
-      refuse(config, materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER));
+      refuse(config, sentence(materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER)));
       return;
     }
     // Stored: whether it answers is the test's to say, wherever the
@@ -305,12 +393,12 @@ export function BackendSection({
         try {
           await ipc.parseBackend(config.url);
         } catch (error) {
-          const secret = isCommandError(error) && error.kind === "private_material";
+          const secret = isKind(error, "private_material");
           refuse(
             config,
             portInHost && !secret
               ? portInHost
-              : materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER),
+              : sentence(materialRefusal(error, PRIVATE_KEY_NOT_A_SERVER)),
           );
           return;
         }
@@ -358,7 +446,7 @@ export function BackendSection({
             {
               value: "",
               label: "Automatic",
-              hint: "Every public Esplora instance, tried in turn",
+              hint: "Public servers, tried in turn",
             },
             ...(retiredChosen
               ? [
@@ -383,9 +471,25 @@ export function BackendSection({
           ]}
         />
         {!chosen && (
-          <p className="mt-1.5 font-ui text-xs text-muted">
-            Every public server is tried in turn until one answers.
+          <p className="mt-1.5 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+            Every public server is tried in turn until one answers. With Live watch on, syncs
+            go first to the server it listens to.
           </p>
+        )}
+        {automatic && (
+          <div className="mt-3">
+            <SettingRow title="Through Tor" hint={THROUGH_TOR_HINT} hintId="automatic-tor-hint">
+              <Toggle
+                checked={overTor}
+                onChange={(on) => {
+                  setOverTor(on);
+                  clearRefusal();
+                }}
+                label="Through Tor"
+                describedBy="automatic-tor-hint"
+              />
+            </SettingRow>
+          </div>
         )}
       </>
     ),
@@ -457,6 +561,8 @@ export function BackendSection({
               checked={tls}
               onChange={(on) => {
                 setTls(on);
+                setTlsFollows(false);
+                setTlsNote(null);
                 clearRefusal();
               }}
               label="Use TLS"
@@ -465,6 +571,10 @@ export function BackendSection({
           </div>
           <ScanButton onClick={() => setScanOpen(true)} />
         </div>
+        {/* Always there, so a change of words is announced. */}
+        <p aria-live="polite" className="mt-2 font-ui text-xs text-muted empty:hidden">
+          {tlsNote}
+        </p>
         <ScanRefusal reason={scanError} />
         {onion && <OnionNote />}
       </>
@@ -472,12 +582,13 @@ export function BackendSection({
   };
 
   const inTheClear =
-    (kind === "custom_electrum" && !tls) || (kind === "custom_esplora" && isPlainHttp(esploraUrl));
+    (kind === "custom_electrum" && isPlainElectrum(host, tls)) ||
+    (kind === "custom_esplora" && isPlainHttp(esploraUrl));
 
   return (
     <div>
       <SectionCard
-        icon={<Server size={18} strokeWidth={1.5} />}
+        icon={<Server size={20} strokeWidth={1.5} />}
         title={`Backend · ${networkLabel}`}
       >
         <fieldset className="flex flex-col gap-3">
@@ -556,8 +667,9 @@ export function BackendSection({
             onClick={() => void save()}
             disabled={!valid}
             busy={saving !== null || testing}
+            busyLabel={saving?.checking ? "Checking the certificate…" : "Save backend"}
           >
-            {saving?.checking ? "Checking the certificate…" : "Save backend"}
+            Save backend
           </Button>
           {saveError && (
             <p role="alert" className="mt-2 font-ui text-sm text-muted">
@@ -567,6 +679,7 @@ export function BackendSection({
           <BackendTestStatus
             network={network}
             test={test}
+            onCancel={() => cancelBackendTest(network)}
             onTestAgain={() => {
               saveButton.current?.focus();
               const stored = settings.backends[network] ?? { type: "public_esplora" };
@@ -730,24 +843,62 @@ export function testedBackend(config: BackendConfig, servers?: PublicServer[]): 
             return "";
           }
         })();
-  return { protocol, onion: /\.onion\.?$/i.test(host) };
+  return {
+    protocol,
+    // Automatic through Tor reaches onion services too: the wait is Tor's.
+    onion: /\.onion\.?$/i.test(host) || isOverTor(config),
+    publicServer: config.type === "public_esplora",
+  };
 }
 
 /** A sentence of the core ends without its full stop; one is put after
-    it before another sentence follows. */
-function sentence(detail: string): string {
+    it before another sentence follows. It stays in lower case: it follows
+    a colon, unlike the core's words shown alone ({@link sentence}). */
+function closed(detail: string): string {
   const text = detail.trim();
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+/** What a failed test of a public server says the person can do: its
+    form has no host, port, TLS or path to fix, so a problem that points
+    at one says what can be done instead, or null when the problem is not
+    about the form. The same for the desktop and the phone. */
+function publicServerWords(
+  check: Extract<BackendCheck, { outcome: "failed" }>,
+): string | null {
+  switch (check.problem) {
+    case "host_not_found":
+      return "The server was not found. Check this device's internet connection, or choose another public server.";
+    case "refused":
+      return "The server refused the connection. Try again later, or choose another public server.";
+    case "no_answer":
+      return check.tor
+        ? "The onion service does not answer. Try again later, or choose another public server."
+        : "The server does not answer. Check this device's internet connection, or choose another public server.";
+    case "not_tls":
+    case "needs_tls":
+    case "not_electrum":
+    case "not_esplora":
+      return "This server's answer is unexpected. A captive portal, firewall or proxy may be answering in its place: try another network, or choose another public server.";
+    case "certificate":
+      return "The server's certificate is not accepted. A captive portal, firewall or proxy may be answering in its place: try another network, or choose another public server.";
+    default:
+      return null;
+  }
+}
+
 /** What a failed test says the person can do, in the words of the
-    protocol tested: the same for the desktop and the phone. */
+    backend tested: the same for the desktop and the phone. */
 export function failureWords(
   check: Extract<BackendCheck, { outcome: "failed" }>,
-  protocol: TestedBackend["protocol"],
+  backend: TestedBackend,
   network: Network,
 ): string {
-  const electrum = protocol === "electrum";
+  if (backend.publicServer) {
+    const words = publicServerWords(check);
+    if (words) return words;
+  }
+  const electrum = backend.protocol === "electrum";
   const ours = NETWORK_LABEL[network];
   switch (check.problem) {
     case "host_not_found":
@@ -759,7 +910,7 @@ export function failureWords(
         ? "The onion service does not answer. Check the address and that your node is online, then test again."
         : "The server does not answer. Check the address, and that this device can reach it: same network, VPN or firewall.";
     case "tor":
-      return `Tor is not available: ${sentence(check.detail)} Check Settings › Network › Tor, then test again.`;
+      return `Tor is not available: ${closed(check.detail)} Check Settings › Network › Tor, then test again.`;
     case "not_tls":
       return electrum
         ? "This port does not use TLS. Turn TLS off, or use the server's TLS port (often 50002)."
@@ -816,15 +967,35 @@ function Host({ name }: { name: string }) {
 function BackendTestStatus({
   network,
   test,
+  onCancel,
   onTestAgain,
 }: {
   network: Network;
   test: BackendTest | undefined;
+  onCancel: () => void;
   onTestAgain: () => void;
 }) {
+  /** Cancel had the keyboard when it left: pressed, or the test ended
+      on its own. Test again, which takes its place, takes the focus. */
+  const handOver = useRef(false);
+  const testAgain = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!handOver.current) return;
+    handOver.current = false;
+    testAgain.current?.focus();
+  }, [test]);
   return (
     <div role="status" aria-live="polite" className={clsx(!test && "sr-only")}>
-      {test && <TestOutcome network={network} test={test} onTestAgain={onTestAgain} />}
+      {test && (
+        <TestOutcome
+          network={network}
+          test={test}
+          onCancel={onCancel}
+          handOver={handOver}
+          onTestAgain={onTestAgain}
+          testAgain={testAgain}
+        />
+      )}
     </div>
   );
 }
@@ -832,33 +1003,53 @@ function BackendTestStatus({
 function TestOutcome({
   network,
   test,
+  onCancel,
+  handOver,
   onTestAgain,
+  testAgain,
 }: {
   network: Network;
   test: BackendTest;
+  onCancel: () => void;
+  handOver: RefObject<boolean>;
   onTestAgain: () => void;
+  testAgain: Ref<HTMLButtonElement>;
 }) {
   if (test.state === "testing") {
     return (
-      <p className="mt-3 flex items-center gap-2 font-ui text-sm text-muted">
-        <LoaderCircle
-          size={16}
-          strokeWidth={1.5}
-          aria-hidden
-          className="shrink-0 motion-safe:animate-spin"
-        />
-        {test.onion
-          ? "Testing the connection through Tor. This can take a minute or two."
-          : "Testing the connection…"}
-      </p>
+      <div className="mt-3 flex max-w-xl items-center gap-3">
+        <p className="flex min-w-0 flex-1 items-center gap-2 font-ui text-sm text-muted">
+          <SpinIcon icon={LoaderCircle} active size={16} className="shrink-0" />
+          {test.onion
+            ? "Testing the connection through Tor. This can take a minute or two."
+            : "Testing the connection…"}
+        </p>
+        <div className="shrink-0">
+          <CancelTest onCancel={onCancel} handOver={handOver} />
+        </div>
+      </div>
     );
   }
   const { check } = test;
   const again = (onTint: boolean) => (
-    <Button variant="secondary" size="sm" onTint={onTint} onClick={onTestAgain}>
+    <Button ref={testAgain} variant="secondary" size="sm" onTint={onTint} onClick={onTestAgain}>
       Test again
     </Button>
   );
+  if (check.outcome === "cancelled") {
+    // No colour and no icon: nothing went wrong, nothing was found.
+    return (
+      <div className="mt-3 flex max-w-xl items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-ui text-sm font-medium leading-5 text-text">Test cancelled</p>
+          <p className="mt-0.5 font-ui text-xs text-muted">
+            The backend is saved, but not tested.
+          </p>
+        </div>
+        <div className="shrink-0">{again(false)}</div>
+      </div>
+    );
+  }
   if (check.outcome === "reached") {
     return (
       <div className="mt-3 flex max-w-xl items-center gap-3">
@@ -886,8 +1077,38 @@ function TestOutcome({
           "Could not connect"
         )}
       </p>
-      <p className="mt-0.5 text-pretty">{failureWords(check, test.protocol, network)}</p>
+      <p className="mt-0.5 text-pretty">{failureWords(check, test, network)}</p>
     </Notice>
+  );
+}
+
+/** Stops the test under way: the way out beside Save backend, busy
+    while it runs. Says in `handOver` whether it had the keyboard as it
+    left, read while its button is still on the page. */
+function CancelTest({
+  onCancel,
+  handOver,
+}: {
+  onCancel: () => void;
+  handOver: RefObject<boolean>;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const node = button.current;
+    return () => {
+      handOver.current = node !== null && node === document.activeElement;
+    };
+  }, [handOver]);
+  return (
+    <Button
+      ref={button}
+      variant="secondary"
+      size="sm"
+      aria-label="Cancel the connection test"
+      onClick={onCancel}
+    >
+      Cancel
+    </Button>
   );
 }
 
@@ -950,7 +1171,7 @@ function ScanButton({ onClick }: { onClick: () => void }) {
 function OnionNote() {
   return (
     <p className="mt-2 flex items-center gap-1.5 font-ui text-xs text-muted">
-      <OnionIcon size={13} />
+      <OnionIcon size={14} />
       A Tor hidden service: reached through Tor only.
     </p>
   );

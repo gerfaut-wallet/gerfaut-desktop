@@ -145,6 +145,12 @@ export function isOwnNode(config: BackendConfig | undefined): boolean {
   return config !== undefined && config.type !== "public_esplora" && config.own_node === true;
 }
 
+/** Whether this backend is Automatic through Tor: the public operators
+    at their .onion addresses. A named server never is. */
+export function isOverTor(config: BackendConfig | undefined): boolean {
+  return config?.type === "public_esplora" && !config.server && config.tor === true;
+}
+
 /** Why the live watch, running, leaves addresses to the syncs, and the
     way out, as the core decides it; null when it leaves none out: the
     one case where how much of a wallet it hears is worth a word. */

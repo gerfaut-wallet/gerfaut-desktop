@@ -1,6 +1,6 @@
 [package]
 name = "gerfaut-desktop"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.92"
 description = "Gerfaut for Linux, macOS, and Windows, a Bitcoin watch-only wallet"
@@ -46,6 +46,11 @@ data-encoding = "2"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2.5"
 
+# The flag a picked backup is opened with, so that a pipe or a device
+# under that name is refused rather than waited on.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # The library the notification plugin posts with, called directly on
 # Linux: the plugin drops a notification's id on the desktop, and the id
 # is what lets a confirmation take the place of its pending notice.
@@ -67,11 +72,6 @@ keyring-core = "1"
 # Reads the reference JSON of gerfaut-core; the version Tauri already
 # pulls in, so nothing new is compiled.
 serde_json = "1"
-
-# Cargo only honours [patch] in the root manifest: the same pin as in
-# gerfaut-core, see the note there.
-[patch.crates-io]
-saturating-time = { git = "https://github.com/gerfaut-wallet/saturating-time", rev = "784e1a396ac8890fcc2c7bab6d1c07e432ceedac" }
 
 # A lint silenced without a reason hides why, and the next reader keeps
 # it out of habit: every #[allow] says why in its `reason`.

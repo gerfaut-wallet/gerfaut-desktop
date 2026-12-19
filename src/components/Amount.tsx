@@ -1,4 +1,5 @@
 import { clsx } from "clsx";
+import { useState } from "react";
 import {
   MASKED,
   formatAmount,
@@ -7,7 +8,7 @@ import {
   formatFiat,
   formatSats,
 } from "../lib/format";
-import { liveAnswer, useFiatRate, useSettings } from "../state/queries";
+import { priceReading, quoteOf, useFiatRate, useSettings } from "../state/queries";
 import { useUi } from "../state/store";
 import { useCreditFor } from "./PriceCredit";
 
@@ -20,8 +21,9 @@ export function useAmountText(sats: number | null): string {
   return masked ? MASKED : formatAmount(sats, unit);
 }
 
-/** Fiat value of an amount, when the display is enabled and the price
-    source answered the last time it was asked, in the chosen currency.
+/** Fiat value of an amount, when the display is enabled and the core
+    has a quote, fresh or kept from a source that fails since, in the
+    chosen currency.
     Degrades to nothing, never to an error. Every fiat value
     on screen comes from here, so the network is read here once: the
     pages show the wallets of the active network and no other, which
@@ -33,12 +35,27 @@ export function useAmountText(sats: number | null): string {
     value is zero, which no source priced, and it marks nothing. */
 export function useFiatValue(sats: number): string | null {
   const { fiatEnabled, fiatCurrency, masked } = useUi();
-  const quote = liveAnswer(useFiatRate(), fiatCurrency);
+  const quote = quoteOf(priceReading(useFiatRate()), fiatCurrency);
   const network = useSettings().data?.active_network;
   const shown = fiatEnabled && !masked && quote !== null && network !== undefined;
   useCreditFor(shown && network === "mainnet" ? quote.source : null);
   if (!shown) return null;
   return formatFiat(sats, quote.rate, fiatCurrency, network);
+}
+
+/** The fade of a fiat line that arrives with the price, after the page
+    waited for it (the display just turned on with no price yet counts).
+    A value that changes keeps its line and is replaced at once; hiding
+    balances or turning the display off takes the line away at once,
+    and showing balances again over a price already known is no arrival
+    either: both cut. */
+function useFiatArrival(fiat: string | null): string {
+  const { fiatEnabled, masked } = useUi();
+  const [awaited, setAwaited] = useState(false);
+  const waiting = fiatEnabled && !masked && fiat === null;
+  if (waiting && !awaited) setAwaited(true);
+  if ((!fiatEnabled || masked) && awaited) setAwaited(false);
+  return awaited && fiat !== null ? "animate-swap" : "";
 }
 
 /** Headline balance figure: UI face with tabular figures, masked-aware.
@@ -47,6 +64,7 @@ export function useFiatValue(sats: number): string | null {
 export function Balance({ sats }: { sats: number }) {
   const { masked, unit } = useUi();
   const fiat = useFiatValue(sats);
+  const arrive = useFiatArrival(fiat);
   const primary = unit === "btc" ? formatBtc(sats) : formatSats(sats);
   return (
     <div className="selectable">
@@ -56,7 +74,7 @@ export function Balance({ sats }: { sats: number }) {
           <span className="ml-1.5 font-ui text-[13px] font-normal text-muted">BTC</span>
         )}
       </div>
-      {fiat && <div className="mt-1.5 tabular text-[13px] text-muted">{fiat}</div>}
+      {fiat && <div className={clsx("mt-1.5 tabular text-[13px] text-muted", arrive)}>{fiat}</div>}
     </div>
   );
 }
@@ -66,6 +84,7 @@ export function Balance({ sats }: { sats: number }) {
 export function ListAmount({ sats, pending }: { sats: number; pending?: boolean }) {
   const { masked, unit } = useUi();
   const fiat = useFiatValue(sats);
+  const arrive = useFiatArrival(fiat);
   return (
     <span className="inline-flex flex-col items-end">
       <span
@@ -76,7 +95,7 @@ export function ListAmount({ sats, pending }: { sats: number; pending?: boolean 
       >
         {masked ? MASKED : formatAmountSigned(sats, unit)}
       </span>
-      {fiat && <span className="tabular text-[11px] text-muted">{fiat}</span>}
+      {fiat && <span className={clsx("tabular text-[11px] text-muted", arrive)}>{fiat}</span>}
     </span>
   );
 }
@@ -101,13 +120,16 @@ export function UnitAmount({ sats }: { sats: number | null }) {
 export function StackedAmount({ sats }: { sats: number }) {
   const { masked, unit } = useUi();
   const fiat = useFiatValue(sats);
+  const arrive = useFiatArrival(fiat);
   return (
     <span className="inline-flex flex-col items-end">
       <span className="selectable whitespace-nowrap tabular text-[13px] font-medium text-text">
         {masked ? MASKED : formatAmount(sats, unit)}
       </span>
       {fiat && (
-        <span className="whitespace-nowrap tabular text-[11px] text-muted">{fiat}</span>
+        <span className={clsx("whitespace-nowrap tabular text-[11px] text-muted", arrive)}>
+          {fiat}
+        </span>
       )}
     </span>
   );

@@ -35,9 +35,9 @@ ARG GERFAUT_TARGET
 # To change a package or the snapshot, change reproducible/apt.Dockerfile,
 # run the workflow, and paste the lines its summary gives. build.sh reads
 # these lines and pulls the image before it builds.
-FROM ghcr.io/gerfaut-wallet/gerfaut-desktop-apt@sha256:b2240e949a4d2fd9d665ad5fad77e5ef932d2f100d7044fccaeb33a07a5f1cf1 AS apt-linux
-FROM ghcr.io/gerfaut-wallet/gerfaut-desktop-apt@sha256:4f28dfdb721dbd52f6a48618301c8ce0a53cafd6d71353ede9fc121e80cd2603 AS apt-windows
-FROM ghcr.io/gerfaut-wallet/gerfaut-desktop-apt@sha256:b3f3fc49827dc641e99f223acd83209c7eac895e146e904304adb86d021fcbb4 AS apt-macos
+FROM ghcr.io/gerfaut-dev/gerfaut-desktop-apt@sha256:3c95131fb718c85496ce97eaba618793ba8184efd531063cc59fc0f505304deb AS apt-linux
+FROM ghcr.io/gerfaut-dev/gerfaut-desktop-apt@sha256:21bf3d62e3027220abd5977d32b70da6b1485dd55eca5610f7bf35adbfb9fa8d AS apt-windows
+FROM ghcr.io/gerfaut-dev/gerfaut-desktop-apt@sha256:90586abe0c0f0d5addb3ebb200c5290d22d6561281ed11c08e8bb7ed165825a0 AS apt-macos
 
 FROM apt-${GERFAUT_TARGET} AS base
 

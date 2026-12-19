@@ -17,6 +17,13 @@ on:
 permissions:
   contents: read
 
+# A pull request pushed again stops its previous run, which nobody will
+# merge. Every other run has a group of its own: GitHub would otherwise
+# drop a pending run on main when a newer one arrives.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Whether the Rust job has anything to check. On a pull request whose
   # files are all documentation or frontend, listed below, it is skipped,
@@ -26,6 +33,7 @@ jobs:
   # this job fails or is cancelled, it still runs.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.paths.outputs.code }}
     steps:
@@ -61,6 +69,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +89,7 @@ jobs:
       # Only its reference JSON is read here: nothing of it runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: gerfaut-wallet/gerfaut-core
+          repository: ${{ github.repository_owner }}/gerfaut-core
           ref: ${{ steps.core.outputs.rev }}
           path: gerfaut-core
           persist-credentials: false
@@ -106,6 +115,7 @@ jobs:
     # The image the release builds on, so a failure here is a failure the
     # release would have hit too.
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     steps:
@@ -128,7 +138,7 @@ jobs:
       # build scripts and proc macros in the steps below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: gerfaut-wallet/gerfaut-core
+          repository: ${{ github.repository_owner }}/gerfaut-core
           ref: ${{ steps.core.outputs.rev }}
           path: gerfaut-core
           persist-credentials: false
@@ -175,19 +185,12 @@ jobs:
         working-directory: gerfaut-desktop/src-tauri
         run: cargo test
 
-      # Cargo only warns when a [patch] no longer matches what the
-      # dependencies ask for, and records it in Cargo.lock: the fork of
-      # saturating-time would stop applying, and the Windows hang it
-      # fixes would come back, with every other step green.
-      - name: Check that every patch applies
-        working-directory: gerfaut-desktop/src-tauri
-        run: if grep -n '^\[\[patch.unused\]\]' Cargo.lock; then exit 1; fi
-
   # What scripts/sign-release.ps1 checks before it signs a release, on
   # throwaway git repositories: no key, no network. Pester comes with
   # the runner image.
   signing-checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,3 +200,14 @@ jobs:
         run: |
           Import-Module Pester -MinimumVersion 5.5
           Invoke-Pester -Path scripts -CI
+
+  # Every `uses:` names a commit, so a moved tag cannot change what a job
+  # runs.
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/pinned-actions.sh

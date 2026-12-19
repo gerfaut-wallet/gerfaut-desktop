@@ -69,10 +69,13 @@ export function SectionCard({
 export function SettingRow({
   title,
   hint,
+  hintId,
   children,
 }: {
   title: string;
   hint?: string;
+  /** The id of the hint, for a control that is described by it. */
+  hintId?: string;
   children: ReactNode;
 }) {
   return (
@@ -82,7 +85,11 @@ export function SettingRow({
           to a reading measure, about 65 characters of the hint. */}
       <div className="min-w-0 max-w-md flex-[1_1_20rem]">
         <p className="font-ui text-sm font-medium text-text">{title}</p>
-        {hint && <p className="mt-0.5 text-pretty font-ui text-xs text-muted">{hint}</p>}
+        {hint && (
+          <p id={hintId} className="mt-0.5 text-pretty font-ui text-xs text-muted">
+            {hint}
+          </p>
+        )}
       </div>
       {/* On a line of its own in a narrow window, the control keeps the
           right edge the others hold. */}

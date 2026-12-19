@@ -93,6 +93,17 @@ export interface BalanceSnapshot {
   pending_net_sats: number | null;
 }
 
+/** What the wallets of one network hold together, mirroring
+    `TotalBalance` in gerfaut-core: every coin counted once, even when
+    two wallets watch it. */
+export interface TotalBalance {
+  network: Network;
+  total_sats: number;
+  wallets: number;
+  /** Wallets never synced, which add nothing yet. */
+  unsynced: number;
+}
+
 export interface SyncStamp {
   at: number;
   tip_height: number;
@@ -252,6 +263,10 @@ export interface AddressEntry {
   /** Derivation path: absolute (`m/84'/1'/0'/0/5`) when unambiguous,
       keychain-relative otherwise; null for watched single addresses. */
   derivation: string | null;
+  /** Handed out before this list was asked for, by an earlier visit or
+      a sync: the first entry where it is false is an address nobody has
+      been given yet. Always true for a watched single address. */
+  revealed: boolean;
 }
 
 /** One row of the address audit list. */
@@ -397,6 +412,26 @@ export interface PolicyBranch {
   state: BranchState;
   spendable_now: boolean;
   tone: BranchTone;
+  /** Where each coin stands on this branch, the reading `state` sums
+      up: the nearest locked one is its `next`. Empty with no timelock,
+      with a hash preimage to reveal, or with no coin. */
+  coins: CoinStanding[];
+}
+
+/** Where one coin stands on one branch: open, waiting while a relative
+    lock's count has not started (the coin is not confirmed yet), or
+    locked until `until` has passed. */
+export type CoinState =
+  | { kind: "unlocked" }
+  | { kind: "waiting" }
+  | { kind: "locked"; until: Remaining };
+
+/** One coin as one branch sees it, with the core's tone. */
+export interface CoinStanding {
+  /** `txid:vout`. */
+  outpoint: string;
+  state: CoinState;
+  tone: BranchTone;
 }
 
 /** A wallet's policy read against the chain. A watched address has no
@@ -469,8 +504,10 @@ export type WalletSync = { wallet_id: string } & WalletSyncState;
 
 export type BackendConfig =
   /** `server` names one public operator; absent, every public Esplora
-      instance is tried in order. */
-  | { type: "public_esplora"; server?: string }
+      instance is tried in order. `tor`, only without `server`: the same
+      operators at their .onion addresses. The core leaves it out while
+      false, so a save of Automatic sends it back, or would turn it off. */
+  | { type: "public_esplora"; server?: string; tor?: boolean }
   /** `own_node`: the user said the server is their own node, and Live
       asks more of it. The core leaves it out while false, so it is sent
       back with every save of a custom server, or saving would turn it
@@ -531,6 +568,19 @@ export interface TorStatus {
       address and the core looked; null when there is nothing to say. */
   system_socks_owner: LoopbackOwner | null;
 }
+
+/** Whether the connections of the active network go through Tor right
+    now, mirroring `TorActivity` in gerfaut-core: read from the
+    transport, never from the settings alone. */
+export type TorActivity =
+  /** Its backend is reached directly: nothing needs Tor. */
+  | { state: "off" }
+  /** Tor is needed, and nothing has tried it yet. */
+  | { state: "standby" }
+  /** The built-in client starting (its percent), or a route resolving. */
+  | { state: "connecting"; percent: number | null }
+  | { state: "on"; via: TorVia }
+  | { state: "failed"; error: string };
 
 export type LockKind = "pin" | "password";
 
@@ -612,6 +662,9 @@ export interface BackupBackendPreview {
   /** The host as a sync report names it, never a URL: one may carry
       credentials. */
   backend: string;
+  /** Read without encryption: Electrum over `tcp://` or Esplora over
+      `http://`, outside a `.onion`. The host alone does not say it. */
+  cleartext: boolean;
 }
 
 export interface BackupPreview {
@@ -624,6 +677,9 @@ export interface BackupPreview {
   /** The `host:port` of every Electrum certificate a restore would pin.
       Empty when the backup carries no settings. */
   electrum_hosts: string[];
+  /** The gap limit "apply node settings" would put in place, bounded
+      as the restore bounds it. Null when the backup carries none. */
+  gap_limit: number | null;
 }
 
 export interface ImportChoices {
@@ -689,7 +745,8 @@ export type BackendProblem =
 
 /** What testing the stored backend of a network found, mirroring
     `BackendCheck` in gerfaut-core. `host` is the server that answered,
-    or the last one tried: `host:port`, or a host alone. */
+    or the last one tried: `host:port`, or a host alone. `cancelled`:
+    stopped before it found anything, the backend saved all the same. */
 export type BackendCheck =
   | {
       outcome: "reached";
@@ -710,7 +767,8 @@ export type BackendCheck =
           the core knows it. */
       server_network: Network | null;
       tor: boolean;
-    };
+    }
+  | { outcome: "cancelled" };
 
 export type PriceSource = "mempool_space" | "coingecko";
 
@@ -761,6 +819,9 @@ export interface PriceTable {
   sources: SourceEntry[];
   /** Seconds from one price to the next while the fiat value is on. */
   refresh_secs: number;
+  /** How long the core keeps a quote standing in for a source that
+      fails, in seconds: what an answer kept on screen may be aged. */
+  keep_secs: number;
 }
 
 /** The preferences both apps keep, mirroring `Preferences` in
@@ -787,6 +848,29 @@ export interface PriceQuote {
   source: PriceSource;
   at: number;
 }
+
+/** The price as the screens should show it, mirroring `PriceReading`.
+    A source that fails is not an error: the core keeps its last quote
+    a while (`kept`, its age in `quote.at`), and says why. */
+export type PriceReading =
+  | { state: "fresh"; quote: PriceQuote }
+  | { state: "kept"; quote: PriceQuote; trouble: PriceTrouble }
+  | { state: "missing"; trouble: PriceTrouble };
+
+/** Why the source failed, mirroring `PriceTrouble`. */
+export interface PriceTrouble {
+  kind: TroubleKind;
+  /** Unix seconds of the first failure in a row. */
+  since: number;
+  /** Unix seconds before which the core does not ask the source again. */
+  next_try: number;
+  /** Whether the screens say it: two failures in a row, or Tor
+      missing. A single failure is quiet. */
+  lasting: boolean;
+}
+
+/** What went wrong with the last ask, mirroring `TroubleKind`. */
+export type TroubleKind = "rate_limited" | "unreachable" | "refused" | "tor";
 
 export type PriceRange = "day" | "week" | "month" | "year" | "max";
 
@@ -951,6 +1035,20 @@ export interface RecentBroadcast {
   hex: string;
   backend: string;
   at: number;
+}
+
+/** What only the app knows of the diagnostics. The Rust side builds it:
+    the window gives the language alone, the version is that side's. */
+export interface DiagnosticContext {
+  app_version: string;
+  /** `navigator.language`: the core keeps its language subtag alone. */
+  language: string;
+}
+
+/** The diagnostics to show, then to copy: one line per fact, every
+    value of them closed, built by the core. */
+export interface Diagnostic {
+  text: string;
 }
 
 /** What to say about releases: all of it decided by the core, which
@@ -1139,7 +1237,22 @@ export const PRIVATE_KEY_NOT_A_SERVER =
     are written for the person, except for a private key, said in the
     app's: `privateKey`, the words of the screen that asked. */
 export function materialRefusal(error: unknown, privateKey: string = PRIVATE_MATERIAL): string {
-  if (isCommandError(error) && error.kind === "private_material") return privateKey;
+  if (isKind(error, "private_material")) return privateKey;
+  return plainMessage(error);
+}
+
+/** Whether a call failed as a command of the given kind. */
+export function isKind<K extends CommandError["kind"]>(
+  error: unknown,
+  kind: K,
+): error is CommandError & { kind: K } {
+  return isCommandError(error) && error.kind === kind;
+}
+
+/** The command's own message, or the error as text when it did not
+    come from a command. No kind is said in the app's words: that is
+    {@link errorMessage}. */
+export function plainMessage(error: unknown): string {
   return isCommandError(error) ? error.message : String(error);
 }
 
@@ -1148,12 +1261,12 @@ export function materialRefusal(error: unknown, privateKey: string = PRIVATE_MAT
     the app's words. */
 export function errorMessage(error: unknown): string {
   if (isFalseProof(error)) return FALSE_PROOF;
-  return isCommandError(error) ? error.message : String(error);
+  return plainMessage(error);
 }
 
 /** Whether a call failed on a server's false proof, by the core's code. */
 export function isFalseProof(error: unknown): boolean {
-  return isCommandError(error) && error.kind === "false_proof";
+  return isKind(error, "false_proof");
 }
 
 /** What a failure the core hands over as data says: a wallet a sync of
@@ -1214,12 +1327,17 @@ export const ipc = {
     invoke<WalletMeta>("add_wallet", { name, parsed, network }),
   listWallets: (network?: Network) =>
     invoke<WalletMeta[]>("list_wallets", { network: network ?? null }),
+  totalBalance: (network: Network) => invoke<TotalBalance>("total_balance", { network }),
   walletSnapshot: (id: string) => invoke<WalletSnapshot>("wallet_snapshot", { id }),
   txDetail: (id: string, txid: string) => invoke<TxDetail>("tx_detail", { id, txid }),
   utxos: (id: string) => invoke<UtxoInfo[]>("utxos", { id }),
   walletPolicy: (id: string) => invoke<PolicySnapshot>("wallet_policy", { id }),
   receiveAddresses: (id: string, lookahead: number) =>
     invoke<AddressEntry[]>("receive_addresses", { id, lookahead }),
+  /** Keeps the receive address at `index` revealed, with every one
+      before it: shown, it counts as handed out. */
+  revealReceiveAddress: (id: string, index: number) =>
+    invoke<null>("reveal_receive_address", { id, index }),
   addressList: (id: string) => invoke<AddressList>("address_list", { id }),
   /** Opens the save dialog itself; the rows written, or null when it
       was closed. */
@@ -1263,6 +1381,10 @@ export const ipc = {
   /** Tests the backend stored for `network`, as a sync reaches it.
       Through Tor it can take a couple of minutes. */
   checkBackend: (network: Network) => invoke<BackendCheck>("check_backend", { network }),
+  /** Stops the test of `network` under way, which answers cancelled:
+      whether one was running. */
+  cancelBackendCheck: (network: Network) =>
+    invoke<boolean>("cancel_backend_check", { network }),
   setGapLimit: (gapLimit: number) => invoke<void>("set_gap_limit", { gapLimit }),
   inspectCertificate: (url: string) => invoke<CertificateReport>("inspect_certificate", { url }),
   /** The backend and the certificate accepted for its Electrum server,
@@ -1276,10 +1398,15 @@ export const ipc = {
     invoke<Preferences>("set_preferences", { change }),
   priceTable: () => invoke<PriceTable>("price_table"),
   /** In the currency and from the source of the preferences. */
-  fetchPrice: () => invoke<PriceQuote>("fetch_price"),
+  fetchPrice: () => invoke<PriceReading>("fetch_price"),
+  /** A person's "Try again": the source is asked now, unless it asked
+      to wait itself. */
+  retryPrice: () => invoke<PriceReading>("retry_price"),
   fetchPriceHistory: (range: PriceRange) =>
     invoke<PriceHistory>("fetch_price_history", { range }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
+  /** The diagnostics, built by the core; sends nothing anywhere. */
+  diagnostic: (language: string) => invoke<Diagnostic>("diagnostic", { language }),
   /** The window is unlocked: the core checks if a check is due. */
   updateSession: () => invoke<UpdateStatus>("update_session"),
   /** The button in About: checks now, due or not. */
@@ -1312,6 +1439,7 @@ export const ipc = {
   importBackup: (source: string, password: string, choices: ImportChoices) =>
     invoke<ImportReport>("import_backup", { source, password, choices }),
   torStatus: () => invoke<TorStatus>("tor_status"),
+  torActivity: () => invoke<TorActivity>("tor_activity"),
   setTorSettings: (settings: TorSettings) => invoke<void>("set_tor_settings", { settings }),
   torConnect: () => invoke<TorRoute>("tor_connect"),
 };

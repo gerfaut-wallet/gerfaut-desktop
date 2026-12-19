@@ -14,7 +14,7 @@ import type {
   Network,
   WalletMeta,
 } from "../lib/ipc";
-import { PRIVATE_KEY_NOT_A_BACKUP, ipc, isCommandError } from "../lib/ipc";
+import { PRIVATE_KEY_NOT_A_BACKUP, ipc, isCommandError, isKind, plainMessage } from "../lib/ipc";
 import { NETWORK_LABEL, formatTimestamp } from "../lib/format";
 import {
   backupFilename,
@@ -26,6 +26,7 @@ import {
 import { useSyncAll } from "../state/queries";
 import { useUi } from "../state/store";
 import { FieldLabel, Segmented, Toggle } from "./settings/primitives";
+import { sentence } from "../lib/sentence";
 
 /** What a restore says when the backup does not open, by the core's
     code. The cipher cannot tell a wrong password from a file altered
@@ -79,18 +80,27 @@ function outOfReach(wallet: BackupWalletPreview): boolean {
 
 function SettingsPreview({ preview }: { preview: BackupPreview }) {
   const { backends, electrum_hosts: hosts } = preview;
-  if (backends.length === 0 && hosts.length === 0) return null;
+  const gapLimit = preview.gap_limit;
+  if (backends.length === 0 && hosts.length === 0 && gapLimit === null) return null;
+  const inTheClear = backends.some((entry) => entry.cleartext);
   return (
     <div className="rounded-md bg-sunken px-3 py-2.5">
       <dl className="flex flex-col gap-1.5">
         {backends.map((entry) => (
           <div key={entry.network} className="flex flex-wrap items-baseline gap-x-2">
             <dt className="font-ui text-xs text-muted">{NETWORK_LABEL[entry.network]}</dt>
-            <dd className="selectable min-w-0 break-all font-data text-xs text-text">
-              {entry.backend}
+            <dd className="min-w-0 break-all text-xs">
+              <span className="selectable font-data text-text">{entry.backend}</span>
+              {entry.cleartext && <span className="font-ui text-muted"> · in the clear</span>}
             </dd>
           </div>
         ))}
+        {gapLimit !== null && (
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <dt className="font-ui text-xs text-muted">Gap limit</dt>
+            <dd className="tabular font-ui text-xs text-text">{gapLimit}</dd>
+          </div>
+        )}
         {hosts.length > 0 && (
           <div className="flex flex-wrap items-baseline gap-x-2">
             <dt className="font-ui text-xs text-muted">
@@ -102,6 +112,12 @@ function SettingsPreview({ preview }: { preview: BackupPreview }) {
           </div>
         )}
       </dl>
+      {inTheClear && (
+        <p className="mt-2 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+          A server in the clear is reached without TLS: anything on the path between this
+          machine and it reads the addresses being watched.
+        </p>
+      )}
     </div>
   );
 }
@@ -115,6 +131,7 @@ function PasswordField({
   onChange,
   inputRef,
   describedBy,
+  disabled = false,
 }: {
   id: string;
   label: string;
@@ -127,6 +144,8 @@ function PasswordField({
       live region cannot promise for a panel that appears at the same
       moment as the text inside it. */
   describedBy?: string;
+  /** Held while what the password was typed for is under way. */
+  disabled?: boolean;
 }) {
   const [hidden, setHidden] = useState(true);
   return (
@@ -141,8 +160,9 @@ function PasswordField({
           value={value}
           autoComplete="off"
           spellCheck={false}
+          disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
-          className="field-focus h-11 w-full rounded-sm border border-transparent bg-sunken px-3 pr-11 font-ui text-sm text-text"
+          className="field-focus h-11 w-full rounded-sm border border-transparent bg-sunken px-3 pr-11 font-ui text-sm text-text disabled:opacity-60"
         />
         <span className="absolute right-1 top-1/2 -translate-y-1/2">
           <IconButton
@@ -234,7 +254,7 @@ export function BackupExportModal({
       setBundle(made);
     } catch (error) {
       if (!openRef.current) return;
-      setProblem(isCommandError(error) ? error.message : String(error));
+      setProblem(sentence(plainMessage(error)));
     }
   };
 
@@ -246,7 +266,7 @@ export function BackupExportModal({
       if (!written) return;
       showToast("Backup saved");
     } catch (error) {
-      showToast(isCommandError(error) ? error.message : String(error));
+      showToast(sentence(plainMessage(error)));
     }
   };
 
@@ -330,7 +350,7 @@ export function BackupExportModal({
             passphrase, several words.
           </p>
           {problem && (
-            <p role="alert" className="font-ui text-xs text-muted">
+            <p role="alert" className="animate-swap font-ui text-xs text-muted">
               {problem}
             </p>
           )}
@@ -338,8 +358,13 @@ export function BackupExportModal({
             <Button variant="secondary" onClick={close}>
               Cancel
             </Button>
-            <Button variant="primary" busy={exportBackup.isPending} onClick={() => void create()}>
-              {exportBackup.isPending ? "Creating…" : "Create backup"}
+            <Button
+              variant="primary"
+              busy={exportBackup.isPending}
+              busyLabel="Creating…"
+              onClick={() => void create()}
+            >
+              Create backup
             </Button>
           </div>
         </div>
@@ -454,7 +479,7 @@ export function BackupRestoreModal({
     } catch (error) {
       // A file too large, gone, or unreadable: say so rather than
       // leaving a button that does nothing.
-      const tooLarge = isCommandError(error) && error.kind === "invalid_input";
+      const tooLarge = isKind(error, "invalid_input");
       setProblem(tooLarge ? TOO_LARGE : message(error));
     }
   };
@@ -474,7 +499,7 @@ export function BackupRestoreModal({
       case "newer_format":
         return NEWER_BACKUP;
       default:
-        return error.message;
+        return sentence(error.message);
     }
   };
 
@@ -483,13 +508,13 @@ export function BackupRestoreModal({
       wallet in its own words, and a network that does not match or a
       private key comes under `invalid_input` with that name. */
   const restoreMessage = (error: unknown) => {
-    if (isCommandError(error) && error.kind === "private_material") {
+    if (isKind(error, "private_material")) {
       return "A wallet in this backup holds a private key, and Gerfaut only watches: nothing was restored.";
     }
-    if (isCommandError(error) && error.kind === "descriptor") {
+    if (isKind(error, "descriptor")) {
       return `A wallet in this backup is not a descriptor Gerfaut can watch, so nothing was restored. The core says: ${error.message}`;
     }
-    if (isCommandError(error) && error.kind === "invalid_input") {
+    if (isKind(error, "invalid_input")) {
       return `Nothing was restored. The core says: ${error.message}`;
     }
     return message(error);
@@ -575,6 +600,7 @@ export function BackupRestoreModal({
             label="Password"
             value={password}
             inputRef={passwordRef}
+            disabled={previewBackup.isPending}
             describedBy={from ? "restore-source" : undefined}
             onChange={(value) => {
               setPassword(value);
@@ -582,7 +608,7 @@ export function BackupRestoreModal({
             }}
           />
           {problem && (
-            <p role="alert" className="font-ui text-xs text-muted">
+            <p role="alert" className="animate-swap font-ui text-xs text-muted">
               {problem}
             </p>
           )}
@@ -594,9 +620,10 @@ export function BackupRestoreModal({
               variant="primary"
               disabled={source === null}
               busy={previewBackup.isPending}
+              busyLabel="Opening…"
               onClick={() => void openBackup()}
             >
-              {previewBackup.isPending ? "Opening…" : "Open backup"}
+              Open backup
             </Button>
           </div>
           <ScanQrModal
@@ -692,7 +719,7 @@ export function BackupRestoreModal({
             </div>
           )}
           {problem && (
-            <p role="alert" className="font-ui text-xs text-muted">
+            <p role="alert" className="animate-swap font-ui text-xs text-muted">
               {problem}
             </p>
           )}
@@ -704,6 +731,7 @@ export function BackupRestoreModal({
               variant="primary"
               disabled={chosen.size === 0}
               busy={importBackup.isPending}
+              busyLabel="Restoring…"
               onClick={() => void restore()}
             >
               {chosen.size === 1 ? "Restore 1 wallet" : `Restore ${chosen.size} wallets`}

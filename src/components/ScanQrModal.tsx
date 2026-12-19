@@ -2,8 +2,9 @@ import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 import type { InputWarning, QrProgress } from "../lib/ipc";
 import { beginExcursion } from "../lib/excursion";
-import { ipc, isCommandError, materialRefusal } from "../lib/ipc";
+import { ipc, isKind, materialRefusal } from "../lib/ipc";
 import { Modal } from "./Modal";
+import { sentence } from "../lib/sentence";
 
 type ScanState =
   | { phase: "starting" }
@@ -201,7 +202,7 @@ export function ScanQrModal({
             // to a scan the user walked away from, and must not surface in
             // the next one.
             if (done) return;
-            if (isCommandError(err) && err.kind === "too_many_parts") {
+            if (isKind(err, "too_many_parts")) {
               stop(TOO_MANY_PARTS);
               return;
             }
@@ -216,7 +217,7 @@ export function ScanQrModal({
             }
             // The core's sentence, which says what it saw and what to show
             // instead, or the screen's for a private key.
-            giveUp(materialRefusal(err, privateKeyRef.current));
+            giveUp(sentence(materialRefusal(err, privateKeyRef.current)));
           }
           again = false;
           frame = nextWaiting();
@@ -337,8 +338,8 @@ export function ScanQrModal({
               </div>
               <div className="h-1 overflow-hidden rounded-full bg-white/20">
                 <div
-                  className="h-full rounded-full bg-white transition-[width] duration-200"
-                  style={{ width: `${(100 * progress.received) / progress.total}%` }}
+                  className="h-full origin-left bg-white motion-safe:transition-transform duration-fast"
+                  style={{ transform: `scaleX(${progress.received / progress.total})` }}
                 />
               </div>
             </div>

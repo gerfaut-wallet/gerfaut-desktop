@@ -156,13 +156,10 @@ export function CertificateDialog({
               <Button
                 variant={confirming ? "danger" : "secondary"}
                 busy={busy}
+                busyLabel="Saving…"
                 onClick={() => (confirming ? onAccept(fingerprint) : setConfirming(true))}
               >
-                {busy
-                  ? "Saving…"
-                  : confirming
-                    ? "Yes, trust the new certificate"
-                    : "Trust the new certificate"}
+                {confirming ? "Yes, trust the new certificate" : "Trust the new certificate"}
               </Button>
               {/* The focus starts on the safe way out: this question can
                   open over a page where the user is typing, and two
@@ -176,8 +173,13 @@ export function CertificateDialog({
               <Button variant="secondary" disabled={busy} onClick={onCancel}>
                 Cancel
               </Button>
-              <Button variant="primary" busy={busy} onClick={() => onAccept(fingerprint)}>
-                {busy ? "Saving…" : "Accept and save"}
+              <Button
+                variant="primary"
+                busy={busy}
+                busyLabel="Saving…"
+                onClick={() => onAccept(fingerprint)}
+              >
+                Accept and save
               </Button>
             </>
           )}
@@ -198,7 +200,7 @@ export function CertificatesSection({ certs }: { certs: Record<string, string> }
   if (hosts.length === 0) return null;
 
   return (
-    <SectionCard icon={<ShieldCheck size={18} strokeWidth={1.5} />} title="Trusted certificates">
+    <SectionCard icon={<ShieldCheck size={20} strokeWidth={1.5} />} title="Trusted certificates">
       <ul className="flex flex-col divide-y divide-border">
         {hosts.map((host) => (
           <li key={host} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
@@ -254,6 +256,7 @@ export function CertificatesSection({ certs }: { certs: Record<string, string> }
             <Button
               variant="danger"
               busy={forget.isPending}
+              busyLabel="Forgetting…"
               onClick={() => {
                 setFailure(null);
                 void forget.mutateAsync(pending).then(() => {

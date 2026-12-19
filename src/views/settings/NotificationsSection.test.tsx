@@ -189,7 +189,7 @@ describe("Settings › Notifications", () => {
     await waitFor(() =>
       expect(statusLine()).toHaveTextContent("Reconnecting… · Electrum · node.example"),
     );
-    expect(screen.getByText("connection refused")).toBeInTheDocument();
+    expect(screen.getByText("Connection refused.")).toBeInTheDocument();
     first.unmount();
 
     desk.status = { ...OFF, state: "polling", transport: "esplora_polling", server: "esplora.example" };
@@ -212,6 +212,25 @@ describe("Settings › Notifications", () => {
 
     renderCard({ mainnet: { type: "custom_electrum", url: "ssl://node.example:50002" } });
     expect(screen.queryByText(/With the Automatic backend/)).not.toBeInTheDocument();
+  });
+
+  it("says the server of Automatic through Tor is reached at its .onion address", () => {
+    mockDesk();
+    renderCard({ mainnet: { type: "public_esplora", tor: true } }, "mainnet");
+    expect(
+      screen.getByText(
+        /With the Automatic backend, that is an Electrum server of an operator already in the rotation, at its \.onion address\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names no Electrum server through Tor where no operator publishes one at a .onion", () => {
+    mockDesk();
+    renderCard({ signet: { type: "public_esplora", tor: true } }, "signet");
+    expect(
+      screen.getByText(/With the Automatic backend, that is a server already in the rotation, at its \.onion address\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Electrum server/)).not.toBeInTheDocument();
   });
 
   /** Short of room, the watch says what it leaves to the syncs and the

@@ -4,7 +4,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { BackupOptions, ImportChoices, ImportReport, Network } from "../lib/ipc";
 import { ipc } from "../lib/ipc";
-import { keys, useInvalidateWallet } from "./queries";
+import { afterRouteChange, keys, useInvalidateWallet } from "./queries";
 
 export function useExportBackup() {
   return useMutation({
@@ -61,7 +61,7 @@ export function useImportBackup(activeNetwork: Network) {
     },
     onSettled: () => {
       invalidate();
-      void client.invalidateQueries({ queryKey: keys.settings });
+      afterRouteChange(client);
       void client.invalidateQueries({ queryKey: keys.liveStatus });
     },
   });

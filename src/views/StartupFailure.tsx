@@ -5,15 +5,7 @@ import { Button } from "../components/Button";
 import { Mark } from "../components/Mark";
 import type { CommandError } from "../lib/ipc";
 import { ipc, isCommandError } from "../lib/ipc";
-
-/** The core writes in lower case; a line on its own starts with a
-    capital and ends with a full stop. */
-function sentence(words: string): string {
-  const trimmed = words.trim();
-  if (trimmed.length === 0) return "No reason was given.";
-  const capital = trimmed[0].toUpperCase() + trimmed.slice(1);
-  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
-}
+import { sentence } from "../lib/sentence";
 
 /** What the vault said at startup, in the words the screen uses. */
 function wordsFor(failure: CommandError): { title: string; body: string; hint: string } {
@@ -66,9 +58,10 @@ export function StartupFailure({ failure }: { failure: CommandError }) {
           className="mt-6"
           icon={RotateCcw}
           busy={trying}
+          busyLabel="Trying…"
           onClick={() => void retry()}
         >
-          {trying ? "Trying…" : "Try again"}
+          Try again
         </Button>
       </div>
     </div>

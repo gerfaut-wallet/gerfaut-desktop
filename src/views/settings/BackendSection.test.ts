@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildElectrumUrl, isPlainHttp, parseElectrumUrl } from "./BackendSection";
+import { buildElectrumUrl, isPlainElectrum, isPlainHttp, parseElectrumUrl } from "./BackendSection";
 
 describe("parseElectrumUrl", () => {
   it("reads an IPv4 address and its port", () => {
@@ -132,5 +132,18 @@ describe("isPlainHttp", () => {
     expect(isPlainHttp("http://abcdef.ONION./api")).toBe(false);
     expect(isPlainHttp("")).toBe(false);
     expect(isPlainHttp("node.local")).toBe(false);
+  });
+});
+
+describe("isPlainElectrum", () => {
+  it("reads a server with TLS off outside Tor as plain", () => {
+    expect(isPlainElectrum("192.168.1.20", false)).toBe(true);
+    expect(isPlainElectrum("electrum.example.com", false)).toBe(true);
+  });
+
+  it("reads TLS on, or an onion with TLS off, as not plain", () => {
+    expect(isPlainElectrum("electrum.example.com", true)).toBe(false);
+    expect(isPlainElectrum("abcdef.onion", false)).toBe(false);
+    expect(isPlainElectrum("abcdef.ONION.", false)).toBe(false);
   });
 });

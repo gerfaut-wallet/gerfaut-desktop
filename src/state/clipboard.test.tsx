@@ -72,6 +72,20 @@ describe("copying", () => {
     expect(useUi.getState().toast).toBe(UNGUARDED);
   });
 
+  /** The lock fell while the copy waited its turn: the secret goes to
+      no clipboard at all. */
+  it("copies no secret once the lock has fallen", async () => {
+    rust(() => Promise.reject({ kind: "locked", message: "Gerfaut is locked." }));
+    const { result } = renderHook(() => useClipboard({ sensitive: true }));
+
+    let copied: unknown;
+    await act(async () => {
+      copied = await result.current.copy("wpkh([d34db33f/84h/0h/0h]xpub/1/*)");
+    });
+    expect(copied).toBeNull();
+    expect(await navigator.clipboard.readText()).toBe("");
+  });
+
   it("says a secret no clipboard took was not copied", async () => {
     rust(() => Promise.reject({ kind: "internal", message: "no clipboard" }));
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));

@@ -8,7 +8,7 @@ const ADDRESS = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
 describe("AddressChip", () => {
   it("cuts the value in the middle, to a fixed head and tail", () => {
     render(<AddressChip value={ADDRESS} />);
-    expect(screen.getByRole("button")).toHaveTextContent("tb1qw5...jzsx");
+    expect(screen.getByRole("button")).toHaveTextContent("tb1qw5…jzsx");
     expect(screen.getByRole("button")).toHaveAttribute("title", ADDRESS);
   });
 

@@ -45,6 +45,7 @@ Describe "Assert-OriginUrl" {
     It "refuses anything else: <url>" -ForEach @(
         @{ url = "https://github.com/gerfaut-wallet/gerfaut-mobile.git" }
         @{ url = "https://github.com/someone/gerfaut-desktop.git" }
+        @{ url = "https://github.com/gerfaut-dev/gerfaut-desktop.git" }
         @{ url = "https://github.com/gerfaut-wallet/gerfaut-desktop-fork.git" }
         @{ url = "https://gitlab.com/gerfaut-wallet/gerfaut-desktop.git" }
         @{ url = "https://github.com.example.org/gerfaut-wallet/gerfaut-desktop.git" }
