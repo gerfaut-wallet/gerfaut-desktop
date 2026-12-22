@@ -1404,6 +1404,9 @@ describe("Automatic through Tor", () => {
     await user.click(screen.getByRole("combobox", { name: "Public server" }));
     await user.click(await screen.findByRole("option", { name: /^blockstream\.info/ }));
     expect(screen.queryByRole("switch", { name: "Through Tor" })).not.toBeInTheDocument();
+    // The switch was on: its going is said, before anything is saved.
+    const without = "This server is reached without Tor. Only Automatic goes through it.";
+    expect(screen.getByText(without)).toBeInTheDocument();
     await save();
     await waitFor(() =>
       expect(saved).toEqual([{ type: "public_esplora", server: "blockstream.info" }]),
@@ -1412,6 +1415,13 @@ describe("Automatic through Tor", () => {
     await user.click(screen.getByRole("combobox", { name: "Public server" }));
     await user.click(await screen.findByRole("option", { name: /Automatic/ }));
     expect(tor()).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(without)).not.toBeInTheDocument();
+
+    // Off, there was no Tor to lose.
+    await user.click(tor());
+    await user.click(screen.getByRole("combobox", { name: "Public server" }));
+    await user.click(await screen.findByRole("option", { name: /^blockstream\.info/ }));
+    expect(screen.queryByText(without)).not.toBeInTheDocument();
   });
 
   it("is not offered for a server the catalogue no longer lists", async () => {
