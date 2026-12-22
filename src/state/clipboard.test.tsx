@@ -13,6 +13,7 @@ import {
   useClipboard,
   useClipboardEvents,
 } from "./clipboard";
+import { useLock } from "./lock";
 import { useUi } from "./store";
 
 /** The commands the copies sent, with what they carried. */
@@ -30,6 +31,7 @@ beforeEach(() => {
   // user-event's stand-in for the webview's clipboard.
   userEvent.setup();
   useUi.setState({ toast: null });
+  useLock.setState({ locked: false });
 });
 
 afterEach(() => {
@@ -76,6 +78,24 @@ describe("copying", () => {
       no clipboard at all. */
   it("copies no secret once the lock has fallen", async () => {
     rust(() => Promise.reject({ kind: "locked", message: "Gerfaut is locked." }));
+    const { result } = renderHook(() => useClipboard({ sensitive: true }));
+
+    let copied: unknown;
+    await act(async () => {
+      copied = await result.current.copy("wpkh([d34db33f/84h/0h/0h]xpub/1/*)");
+    });
+    expect(copied).toBeNull();
+    expect(await navigator.clipboard.readText()).toBe("");
+  });
+
+  /** The curtain falls in this window before the Rust side hears of it:
+      a copy that failed there for another reason is not handed to the
+      plain clipboard behind it. */
+  it("copies no secret behind the curtain, whatever the Rust side answers", async () => {
+    rust(() => {
+      useLock.setState({ locked: true });
+      return Promise.reject({ kind: "internal", message: "no clipboard" });
+    });
     const { result } = renderHook(() => useClipboard({ sensitive: true }));
 
     let copied: unknown;
