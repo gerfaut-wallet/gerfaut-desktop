@@ -551,11 +551,14 @@ const backupWalletPreview = object<ipc.BackupWalletPreview>("BackupWalletPreview
   kind: walletKind,
   already_watched: bool,
   refused: nullable(str),
+  last_receive_index: nullable(num),
 });
 const backupBackendPreview = object<ipc.BackupBackendPreview>("BackupBackendPreview")({
   network,
   backend: str,
   cleartext: bool,
+  own_node: bool,
+  leaves_tor: bool,
 });
 const backupPreview = object<ipc.BackupPreview>("BackupPreview")({
   created_at: num,
@@ -574,11 +577,17 @@ const refusedWallet = object<ipc.RefusedWallet>("RefusedWallet")({
   name: str,
   reason: str,
 });
+const caughtUpWallet = object<ipc.CaughtUpWallet>("CaughtUpWallet")({
+  wallet_id: str,
+  name: str,
+  last_receive_index: num,
+});
 const importReport = object<ipc.ImportReport>("ImportReport")({
   added: array(walletMeta),
   skipped: num,
   settings_applied: bool,
   refused: array(refusedWallet),
+  caught_up: array(caughtUpWallet),
 });
 
 // --- broadcast -------------------------------------------------------------
@@ -825,6 +834,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   BroadcastStanding: broadcastStanding,
   BroadcastStatus: broadcastStatus,
   CachedTotals: cachedTotals,
+  CaughtUpWallet: caughtUpWallet,
   CertificateReport: certificateReport,
   CertificateStatus: certificateStatus,
   CoinStanding: coinStanding,
