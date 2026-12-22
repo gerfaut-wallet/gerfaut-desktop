@@ -10,10 +10,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - "Unused addresses only", a switch at the top of the Receive page, hides the addresses a transaction has already reached, in the External and Change cards. It is off by default. Turned on, it stays on for every wallet, even after you close and reopen Gerfaut. A card left with nothing to show says that every address in it has been used.
 - On a wallet with a recovery path, the UTXOs table has a column named after the path that the Overview's policy row speaks of, often "Recovery", saying where each coin stands on it: "In 142 days", "Unlocked", "Locked" before the first sync, or, for a coin not in a block yet, the whole wait, such as "After 1 year". A relative timelock counts from each coin's confirmation, so each coin has its own delay, and the policy row gives the nearest one. Under thirty days the words turn amber, and green once the coin is unlocked.
+- Before a restore, the preview says up to which index each wallet's receive addresses will count as handed out, including a wallet you already watch that the restore moves forward. The message at the end names it too, such as "Travel moved up to index 9". A restore already moved those wallets, without saying so.
+- In the preview of a backup's node settings, a server is marked "without Tor" when its network goes through Tor today and would stop, and "own node" when the backup marks it as yours. A line under the list says what each one changes.
+- In Settings › Network, choosing a public server by name while "Through Tor" is on says "This server is reached without Tor. Only Automatic goes through it."
 
 ### Changed
 
 - "Report a problem" in Settings › About now opens gerfaut-wallet.com/issues/desktop, which leads to the issues of this repository.
+- Picking something that is not a file as a backup, such as a pipe or a device, now says so. It used to be called a file far too large.
+- The built-in Tor is arti 0.49, which brings SQLite 3.54.
+- When one wallet cannot be read, "All wallets" still shows the total of the others and counts that one among the wallets not synced yet.
+
+### Fixed
+
+- Over Electrum, a watched address that showed a spend as a payment received for its change, read that way by an earlier version, is corrected at the next sync.
+
+### Security
+
+- Turning Tor on, or choosing another server, stops a sync under way at once and starts it again on the new route. The preview of a transaction does the same. A broadcast waits for the server it is talking to, which may already have the transaction, then tries no other server on the old route. They used to finish on the old one.
+- On mainnet, when a server replaces a block your wallet already holds, below its latest blocks, it must now prove the height of the new block too.
+- Copying a private value no longer falls back to the ordinary clipboard once the app has locked.
+- A start that fails prints the kind of error to the terminal, never a path or a message from the vault.
 
 ## [0.1.1] - 2026-12-06
 

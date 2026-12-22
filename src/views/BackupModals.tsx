@@ -10,6 +10,7 @@ import type {
   BackupBundle,
   BackupPreview,
   BackupWalletPreview,
+  CaughtUpWallet,
   ImportReport,
   Network,
   WalletMeta,
@@ -35,10 +36,6 @@ const WRONG_PASSWORD = "Wrong password, or the file is damaged.";
 const NOT_A_BACKUP = "This is not a Gerfaut backup, or it is damaged.";
 const NEWER_BACKUP =
   "This backup was made with a newer version of Gerfaut. Update Gerfaut to open it.";
-/** The file dialog reads no further than the largest backup the core
-    accepts, and refuses a file past it with `invalid_input`, the one
-    refusal of its own. The sentence is Android's. */
-const TOO_LARGE = "This file is far too large to be a Gerfaut backup.";
 
 /** What "Apply node settings" would actually put in place: the server
     every wallet of a network would then talk to, and the Electrum
@@ -72,6 +69,28 @@ export function leftOutWords(names: string[]): string {
   return names.length === 1 ? ` · 1 left out: ${names[0]}` : ` · ${names.length} left out`;
 }
 
+/** " · Travel moved up to index 9", " · 2 wallets moved up", or nothing. */
+export function caughtUpWords(wallets: CaughtUpWallet[]): string {
+  if (wallets.length === 0) return "";
+  const [only] = wallets;
+  return wallets.length === 1
+    ? ` · ${only.name} moved up to index ${only.last_receive_index}`
+    : ` · ${wallets.length} wallets moved up`;
+}
+
+/** Where a restore leaves the receive addresses of a wallet, when it
+    moves them: the addresses the backup's device handed out, never
+    offered as new again. A wallet watched already moves up with any
+    restore, chosen or not, so nothing is said while none is under way:
+    `restoring` is whether a wallet is chosen at all. */
+function receiveWords(wallet: BackupWalletPreview, restoring: boolean): string | null {
+  const last = wallet.last_receive_index ?? null;
+  if (last === null || !restoring) return null;
+  return wallet.already_watched
+    ? `Restoring moves its receive addresses up to index ${last}.`
+    : `Its receive addresses go on after index ${last}.`;
+}
+
 /** A wallet the restore leaves alone: one this vault watches already,
     or one the core refuses. An older core sends no `refused`. */
 function outOfReach(wallet: BackupWalletPreview): boolean {
@@ -83,6 +102,9 @@ function SettingsPreview({ preview }: { preview: BackupPreview }) {
   const gapLimit = preview.gap_limit;
   if (backends.length === 0 && hosts.length === 0 && gapLimit === null) return null;
   const inTheClear = backends.some((entry) => entry.cleartext);
+  const leavingTor = backends
+    .filter((entry) => entry.leaves_tor)
+    .map((entry) => NETWORK_LABEL[entry.network]);
   return (
     <div className="rounded-md bg-sunken px-3 py-2.5">
       <dl className="flex flex-col gap-1.5">
@@ -92,6 +114,8 @@ function SettingsPreview({ preview }: { preview: BackupPreview }) {
             <dd className="min-w-0 break-all text-xs">
               <span className="selectable font-data text-text">{entry.backend}</span>
               {entry.cleartext && <span className="font-ui text-muted"> · in the clear</span>}
+              {entry.leaves_tor && <span className="font-ui text-muted"> · without Tor</span>}
+              {entry.own_node && <span className="font-ui text-muted"> · own node</span>}
             </dd>
           </div>
         ))}
@@ -116,6 +140,18 @@ function SettingsPreview({ preview }: { preview: BackupPreview }) {
         <p className="mt-2 max-w-[65ch] text-pretty font-ui text-xs text-muted">
           A server in the clear is reached without TLS: anything on the path between this
           machine and it reads the addresses being watched.
+        </p>
+      )}
+      {leavingTor.length > 0 && (
+        <p className="mt-2 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+          {new Intl.ListFormat("en").format(leavingTor)} {leavingTor.length === 1 ? "goes" : "go"} through Tor today.
+          Applied, these settings show the server this machine's IP address.
+        </p>
+      )}
+      {backends.some((entry) => entry.own_node) && (
+        <p className="mt-2 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+          Live watch sends far more addresses to a server marked as your own node. Apply these
+          settings only if you run it.
         </p>
       )}
     </div>
@@ -477,10 +513,10 @@ export function BackupRestoreModal({
       setFrom({ kind: "file", name: picked.name });
       setProblem(null);
     } catch (error) {
-      // A file too large, gone, or unreadable: say so rather than
-      // leaving a button that does nothing.
-      const tooLarge = isKind(error, "invalid_input");
-      setProblem(tooLarge ? TOO_LARGE : message(error));
+      // Too large, gone, unreadable, or no file at all, a pipe or a
+      // device: each in the words it was refused with, rather than a
+      // button that does nothing.
+      setProblem(message(error));
     }
   };
 
@@ -549,7 +585,8 @@ export function BackupRestoreModal({
         report.added.length === 1 ? "1 wallet restored" : `${report.added.length} wallets restored`;
       const where = elsewhere ? ` on ${NETWORK_LABEL[report.added[0].network]}` : "";
       const settings = report.settings_applied ? " · settings applied" : "";
-      showToast(`${count}${where}${settings}${leftOutWords(leftOut(preview, report))}`);
+      const movedUp = caughtUpWords(report.caught_up ?? []);
+      showToast(`${count}${where}${settings}${movedUp}${leftOutWords(leftOut(preview, report))}`);
       // The restored wallets get their first sync wherever they are.
       syncAll(elsewhere ? report.added[0].network : network);
       close();
@@ -690,6 +727,11 @@ export function BackupRestoreModal({
                     {!wallet.already_watched && wallet.refused && (
                       <span className="selectable break-words font-ui text-xs text-muted">
                         {wallet.refused}
+                      </span>
+                    )}
+                    {receiveWords(wallet, chosen.size > 0) && (
+                      <span className="tabular font-ui text-xs text-muted">
+                        {receiveWords(wallet, chosen.size > 0)}
                       </span>
                     )}
                   </span>

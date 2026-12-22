@@ -142,6 +142,7 @@ const PREVIEW: BackupPreview = {
       kind: { type: "descriptors", external: "wpkh(...)", internal: null, script: "segwit" },
       already_watched: false,
       refused: null,
+      last_receive_index: null,
     },
     {
       index: 1,
@@ -150,9 +151,10 @@ const PREVIEW: BackupPreview = {
       kind: { type: "single_address", address: "tb1qexample" },
       already_watched: true,
       refused: null,
+      last_receive_index: null,
     },
   ],
-  backends: [{ network: "signet", backend: "mempool.space", cleartext: false }],
+  backends: [{ network: "signet", backend: "mempool.space", cleartext: false, own_node: false, leaves_tor: false }],
   electrum_hosts: ["electrum.example.org:51002"],
   gap_limit: 20,
 };
@@ -472,14 +474,24 @@ describe("restoring a backup", () => {
     ).toBeInTheDocument();
   });
 
-  it("says a file far too large to be a backup in a sentence", async () => {
+  /** Every refusal of the dialog comes under one code: a pipe or a
+      device picked as a backup was told it was far too large. */
+  it.each([
+    [
+      "a file far too large",
+      "this file is far too large to be a Gerfaut backup",
+      "This file is far too large to be a Gerfaut backup.",
+    ],
+    [
+      "a pipe or a device",
+      "only a file can be read as a Gerfaut backup",
+      "Only a file can be read as a Gerfaut backup.",
+    ],
+  ])("refuses %s for what it is, in a sentence", async (_, message, said) => {
     mockIPC((cmd) => {
       switch (cmd) {
         case "pick_backup_file":
-          return Promise.reject({
-            kind: "invalid_input",
-            message: "this file is far too large to be a Gerfaut backup",
-          });
+          return Promise.reject({ kind: "invalid_input", message });
         default:
           throw new Error(`unexpected command ${cmd}`);
       }
@@ -489,10 +501,7 @@ describe("restoring a backup", () => {
 
     await user.click(screen.getByRole("button", { name: /open a file/i }));
 
-    expect(
-      await screen.findByText("This file is far too large to be a Gerfaut backup."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/^this file/)).not.toBeInTheDocument();
+    expect(await screen.findByText(said)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /open backup/i })).toBeDisabled();
   });
 
@@ -905,6 +914,104 @@ describe("restoring a backup", () => {
     await user.click(screen.getByText("Savings"));
     expect(watched).not.toBeChecked();
     expect(screen.getByRole("button", { name: /restore 1 wallet/i })).toBeInTheDocument();
+  });
+
+  /** A restore also moves the wallets watched already up to the
+      addresses the backup's device handed out: the list says which, and
+      up to where, while a restore is about to run, and the toast says
+      it was done. */
+  it("says which wallets watched already move up, and up to where", async () => {
+    const [cold, savings] = PREVIEW.wallets;
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return {
+            ...PREVIEW,
+            wallets: [
+              { ...cold, last_receive_index: 4 },
+              { ...savings, name: "Travel", last_receive_index: 9 },
+              { ...savings, index: 2, name: "Donations" },
+            ],
+          };
+        case "import_backup":
+          return {
+            added: [WALLETS[0]],
+            skipped: 2,
+            settings_applied: false,
+            refused: [],
+            caught_up: [{ wallet_id: "travel", name: "Travel", last_receive_index: 9 }],
+          };
+        case "sync_all":
+          return { reports: [], failures: [] };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    const moves = /Restoring moves its receive addresses up to index 9\./;
+    const travel = await screen.findByRole("checkbox", { name: /Travel/ });
+    expect(travel).toHaveAccessibleName(moves);
+    const chosen = screen.getByRole("checkbox", { name: /Cold storage/ });
+    expect(chosen).toHaveAccessibleName(/Its receive addresses go on after index 4\./);
+    expect(screen.getByRole("checkbox", { name: /Donations/ })).not.toHaveAccessibleName(/index/);
+
+    // Nothing chosen, no restore can run, and nothing moves.
+    await user.click(chosen);
+    expect(screen.queryByText(moves)).not.toBeInTheDocument();
+    await user.click(chosen);
+
+    const toasts: (string | null)[] = [];
+    const unsubscribe = useUi.subscribe((state) => toasts.push(state.toast));
+    await user.click(screen.getByRole("button", { name: /restore 1 wallet/i }));
+    await waitFor(() =>
+      expect(toasts).toContain("1 wallet restored · Travel moved up to index 9"),
+    );
+    unsubscribe();
+  });
+
+  /** Two things a backup's settings can do to someone's privacy that the
+      host alone does not say: take a network out of Tor, and hand Live a
+      server marked as one's own. */
+  it("says a server marked as one's own node, and a network that leaves Tor", async () => {
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return {
+            ...PREVIEW,
+            backends: [
+              { ...PREVIEW.backends[0], network: "mainnet", backend: "own.example", own_node: true },
+              { ...PREVIEW.backends[0], backend: "clear.example", leaves_tor: true },
+            ],
+          };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    expect((await screen.findByText("own.example")).closest("dd")).toHaveTextContent(
+      "own.example · own node",
+    );
+    expect(screen.getByText("clear.example").closest("dd")).toHaveTextContent(
+      "clear.example · without Tor",
+    );
+    expect(screen.getByText(/Signet goes through Tor today\./)).toBeInTheDocument();
+    expect(screen.getByText(/marked as your own node/)).toBeInTheDocument();
   });
 
   it("a file dialog closed on nothing changes nothing", async () => {

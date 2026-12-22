@@ -45,6 +45,11 @@ export const NETWORKS: { value: Network; label: string; hint: string }[] = [
 export const THROUGH_TOR_HINT =
   "The same servers, at their .onion addresses: syncs, Live watch, price and update checks. Without Tor, nothing goes out.";
 
+/** In the place of "Through Tor", when it was on and a named server is
+    chosen: the same words on the phone. */
+export const NOT_THROUGH_TOR =
+  "This server is reached without Tor. Only Automatic goes through it.";
+
 // --- electrum url helpers ----------------------------------------------
 
 /** A stored Electrum address back into the three fields of the form.
@@ -474,6 +479,13 @@ export function BackendSection({
           <p className="mt-1.5 max-w-[65ch] text-pretty font-ui text-xs text-muted">
             Every public server is tried in turn until one answers. With Live watch on, syncs
             go first to the server it listens to.
+          </p>
+        )}
+        {/* The switch goes with Automatic: a choice that turns Tor off
+            says so where the switch stood. */}
+        {chosen && overTor && (
+          <p role="status" className="mt-1.5 max-w-[65ch] text-pretty font-ui text-xs text-muted">
+            {NOT_THROUGH_TOR}
           </p>
         )}
         {automatic && (

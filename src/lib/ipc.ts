@@ -654,6 +654,11 @@ export interface BackupWalletPreview {
       material does not read as a wallet to watch, or its two
       descriptors are not one wallet. Null for one it takes. */
   refused: string | null;
+  /** The index of the last receive address the wallet counts as handed
+      out after a restore. For a wallet watched already, set only when
+      the restore moves it further than it stands, which it does
+      whichever wallets are chosen. Null when nothing is said of it. */
+  last_receive_index: number | null;
 }
 
 /** One backend the settings of a backup would put in place. */
@@ -665,6 +670,12 @@ export interface BackupBackendPreview {
   /** Read without encryption: Electrum over `tcp://` or Esplora over
       `http://`, outside a `.onion`. The host alone does not say it. */
   cleartext: boolean;
+  /** The backup marks it "This is my node": Live then follows every
+      address it can there. */
+  own_node: boolean;
+  /** This network goes through Tor here today, and would not with this
+      server. */
+  leaves_tor: boolean;
 }
 
 export interface BackupPreview {
@@ -695,6 +706,18 @@ export interface ImportReport {
   /** Wallets a restore of every wallet left out because the core cannot
       watch them, as the preview marked them. */
   refused: RefusedWallet[];
+  /** Wallets watched already that the restore moved forward, as the
+      preview announced. */
+  caught_up: CaughtUpWallet[];
+}
+
+/** A wallet watched already that a restore moved forward, mirroring
+    `CaughtUpWallet` in gerfaut-core. */
+export interface CaughtUpWallet {
+  wallet_id: string;
+  /** Its name here, which may not be the backup's. */
+  name: string;
+  last_receive_index: number;
 }
 
 /** A wallet of a backup a restore left out, mirroring `RefusedWallet`
