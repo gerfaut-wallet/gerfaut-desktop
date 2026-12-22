@@ -297,15 +297,21 @@ fn restrict_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// The line said when the data directory could not be closed to other
-/// accounts. It names the directory alone, not the path to it, which
-/// carries the account name: the line ends up in logs that get shared.
+/// accounts. It names no directory: its path carries the account name,
+/// its own name is the person's to choose, and the line ends up in logs
+/// that get shared.
 #[cfg(unix)]
-fn data_dir_left_open(dir: &std::path::Path, error: &std::io::Error) -> String {
-    let name = dir
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    format!("gerfaut: the data directory {name:?} stays open to other accounts: {error}")
+fn data_dir_left_open(error: &std::io::Error) -> String {
+    format!(
+        "gerfaut: the data directory stays open to other accounts: {}",
+        error.kind()
+    )
+}
+
+/// The line said when the vault did not open: the kind of the failure,
+/// never its words, which can carry a path. The window says it whole.
+fn vault_not_opened(failure: &CommandError) -> String {
+    format!("gerfaut: the vault did not open: {}", failure.kind)
 }
 
 /// A backup file the person picked: its name for the screen, its bytes
@@ -1375,7 +1381,7 @@ fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
     // vault key is not: it lives in the credential store.
     #[cfg(unix)]
     if let Err(error) = restrict_data_dir(&data_dir) {
-        eprintln!("{}", data_dir_left_open(&data_dir, &error));
+        eprintln!("{}", data_dir_left_open(&error));
     }
     let key = vault_key(&data_dir).map_err(|e| CommandError::new("vault", e))?;
     let manager = WalletManager::open(&data_dir, key)?;
@@ -1574,7 +1580,7 @@ pub fn run() {
             // does: no state is managed for them to reach.
             let failure = open_vault(app.handle()).err();
             if let Some(failure) = &failure {
-                eprintln!("gerfaut: the vault did not open: {}", failure.message);
+                eprintln!("{}", vault_not_opened(failure));
             }
             app.manage(Startup(std::sync::Mutex::new(failure)));
             Ok(())
@@ -1779,16 +1785,21 @@ mod tests {
         assert_eq!(mode(&data), 0o700);
     }
 
-    /// The line about a directory left open names the directory, not
-    /// the path to it, which carries the account name.
-    #[cfg(unix)]
+    /// What is printed for a log says which failure it was, and none of
+    /// the words it came with, which can carry a path and the account
+    /// name in it.
     #[test]
-    fn a_data_dir_left_open_is_named_without_its_path() {
-        let dir = std::path::Path::new("/home/someone/.local/share/com.example.gerfaut");
-        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let line = super::data_dir_left_open(dir, &error);
-        assert!(line.contains("\"com.example.gerfaut\""), "{line}");
-        assert!(!line.contains("someone"), "{line}");
+    fn a_failure_printed_carries_no_words_of_its_own() {
+        let words = "could not open /home/someone/gerfaut: permission denied";
+        let line = super::vault_not_opened(&super::CommandError::new("storage", words));
+        assert_eq!(line, "gerfaut: the vault did not open: storage");
+        #[cfg(unix)]
+        {
+            let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, words);
+            let line = super::data_dir_left_open(&error);
+            assert!(!line.contains("someone"), "{line}");
+            assert!(line.ends_with("permission denied"), "{line}");
+        }
     }
 
     /// A data directory that does not exist yet is made closed to
