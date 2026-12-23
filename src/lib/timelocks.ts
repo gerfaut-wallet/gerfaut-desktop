@@ -71,7 +71,7 @@ export function remindersOffered(alerts: TimelockAlerts): number[] {
     .sort((a, b) => b - a);
 }
 
-/** Whether a path has opened or is on its way, as a mark in a list:
+/** Whether a path has opened or is on its way, in a pill:
     "≈ 12 days", "Open". */
 export function markWords(alert: TimelockAlert): string {
   if (alert.standing.kind === "open") return "Open";
