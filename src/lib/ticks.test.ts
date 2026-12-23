@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateTicks, formatCompact, niceLevels } from "./ticks";
+import { dateScale, dateTicks, formatCompact, niceLevels } from "./ticks";
 
 /** A local moment, so the calendar reads the same in every time zone. */
 function at(
@@ -66,6 +66,40 @@ describe("formatCompact", () => {
     expect(formatCompact(100_000_000, "sats")).toBe("100M sats");
     expect(formatCompact(2_500_000_000, "sats")).toBe("2.5B sats");
     expect(formatCompact(1_000_000_000_000, "sats")).toBe("1T sats");
+  });
+});
+
+describe("dateScale", () => {
+  /** The graduations as days, the longer ones starred. */
+  const between = (t0: number, t1: number) =>
+    dateScale(t0, t1).minors.map(({ t, half }) => {
+      const date = new Date(t * 1000);
+      return `${date.getMonth() + 1}/${date.getDate()}${half ? "*" : ""}`;
+    });
+
+  it("graduates marks a few months apart by the calendar, a longer one a month", () => {
+    const t0 = at(2026, 5, 28);
+    const t1 = at(2026, 12, 20);
+    expect(dateScale(t0, t1).ticks.map((tick) => tick.label)).toEqual([
+      "Jul 2026",
+      "Sep 2026",
+      "Nov 2026",
+    ]);
+    expect(between(t0, t1).slice(0, 8)).toEqual([
+      "6/1*",
+      "6/6",
+      "6/11",
+      "6/16",
+      "6/21",
+      "6/26",
+      "7/6",
+      "7/11",
+    ]);
+  });
+
+  it("graduates the years by their months", () => {
+    const minors = between(at(2024, 11, 15), at(2027, 2, 2));
+    expect(minors.slice(0, 3)).toEqual(["12/1", "2/1", "3/1"]);
   });
 });
 

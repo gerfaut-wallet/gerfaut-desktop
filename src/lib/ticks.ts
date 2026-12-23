@@ -166,15 +166,46 @@ function tickLabel(t: number, unit: DateUnit): string {
   }
 }
 
-/** Calendar ticks over [t0, t1], at most `maxTicks` of them: the unit
-    the span reads in, at the step landing closest to four ticks; a
-    neighbouring unit only when that one cannot give two. Ties go to
-    the coarser step — fewer marks read calmer. A span too short to
-    cross any boundary gets its first day, alone. */
-export function dateTicks(t0: number, t1: number, maxTicks = 6): AxisTick[] {
+/** What the calendar counts between two dated marks, by what the marks
+    count themselves: the hours of a day, the days, every fifth day of a
+    month, the months, the years. */
+function graduationsOf(unit: DateUnit, step: number, t0: number, t1: number): number[] {
+  switch (unit) {
+    case "hour":
+      return step > 1 ? boundaries("hour", 1, t0, t1) : [];
+    case "day":
+      return step > 1 ? boundaries("day", 1, t0, t1) : boundaries("hour", 6, t0, t1);
+    case "month":
+      return t1 - t0 > 400 * DAY
+        ? boundaries("month", 1, t0, t1)
+        : boundaries("day", 1, t0, t1).filter((t) => {
+            const day = new Date(t * 1000).getDate();
+            return day % 5 === 1 && day < 31;
+          });
+    case "year":
+      return step > 1
+        ? boundaries("year", step > 10 ? 10 : 1, t0, t1)
+        : boundaries("month", t1 - t0 > 4 * 366 * DAY ? 3 : 1, t0, t1);
+  }
+}
+
+/** A graduation that opens a month under marks a few months apart. */
+const opensMonth = (t: number) => new Date(t * 1000).getDate() === 1;
+
+/** Calendar ticks over [t0, t1], at most `maxTicks` of them, and the
+    graduations between them: the unit the span reads in, at the step
+    landing closest to four ticks; a neighbouring unit only when that one
+    cannot give two. Ties go to the coarser step — fewer marks read
+    calmer. A span too short to cross any boundary gets its first day,
+    alone. */
+export function dateScale(
+  t0: number,
+  t1: number,
+  maxTicks = 6,
+): { ticks: AxisTick[]; minors: { t: number; half: boolean }[] } {
   const target = Math.min(4, maxTicks);
   const preferred = preferredUnit(t1 - t0);
-  let best: { ts: number[]; unit: DateUnit; score: number } | null = null;
+  let best: { ts: number[]; unit: DateUnit; step: number; score: number } | null = null;
   for (const unit of UNITS) {
     for (const step of STEPS[unit]) {
       const ts = boundaries(unit, step, t0, t1);
@@ -183,10 +214,21 @@ export function dateTicks(t0: number, t1: number, maxTicks = 6): AxisTick[] {
         Math.abs(ts.length - target) * 10 +
         (unit === preferred ? 0 : 5) +
         (ts.length < 2 ? 20 : 0);
-      if (best === null || score <= best.score) best = { ts, unit, score };
+      if (best === null || score <= best.score) best = { ts, unit, step, score };
     }
   }
-  if (best === null) return [{ t: t0, label: tickLabel(t0, "day") }];
-  const { ts, unit } = best;
-  return ts.map((t) => ({ t, label: tickLabel(t, unit) }));
+  if (best === null) return { ticks: [{ t: t0, label: tickLabel(t0, "day") }], minors: [] };
+  const { ts, unit, step } = best;
+  const dated = new Set(ts);
+  return {
+    ticks: ts.map((t) => ({ t, label: tickLabel(t, unit) })),
+    minors: graduationsOf(unit, step, t0, t1)
+      .filter((t) => !dated.has(t))
+      .map((t) => ({ t, half: unit === "month" && opensMonth(t) })),
+  };
+}
+
+/** The ticks alone. */
+export function dateTicks(t0: number, t1: number, maxTicks = 6): AxisTick[] {
+  return dateScale(t0, t1, maxTicks).ticks;
 }
