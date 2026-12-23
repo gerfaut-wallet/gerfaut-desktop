@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A backup whose wallets are all watched already can still bring their receive addresses up to where the other device went, with "Update receive addresses". No wallet is added twice, and nothing else about them changes. When there is nothing to update, the screen says so instead of showing a button that cannot be pressed.
 - "Report a problem" in Settings › About now opens gerfaut-wallet.com/issues/desktop, which leads to the issues of this repository.
 - Picking something that is not a file as a backup, such as a pipe or a device, now says so. It used to be called a file far too large.
 - The built-in Tor is arti 0.49, which brings SQLite 3.54.
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Over Electrum, a watched address that showed a spend as a payment received for its change, read that way by an earlier version, is corrected at the next sync.
+- On a very active watched address, an older transaction you had loaded could leave the list at the next sync. It stays now. The balance was right all along.
 
 ### Security
 
