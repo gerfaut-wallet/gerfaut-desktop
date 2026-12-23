@@ -51,7 +51,7 @@ export function PageHeader({
             </span>
           </PageTitle>
         )}
-        {sub && <div className="mt-0.5 font-ui text-sm text-muted">{sub}</div>}
+        {sub && <div className="mt-0.5 font-ui text-xs text-muted">{sub}</div>}
       </div>
       {aside}
     </header>

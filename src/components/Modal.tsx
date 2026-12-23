@@ -24,8 +24,9 @@ export function Modal({
   children: ReactNode;
   width?: number;
   z?: number;
-  /** Vertically centered instead of anchored near the top: for short
-      confirmations that should sit in the middle of the window. */
+  /** Vertically centered instead of anchored near the top: for a short
+      confirmation, or one page that keeps its height. A form is
+      anchored: its steps grow and shrink under a title that stays. */
   centered?: boolean;
   /** Off while the modal is sending what it was opened for and cannot
       take it back: Escape, the backdrop and the close button do nothing
