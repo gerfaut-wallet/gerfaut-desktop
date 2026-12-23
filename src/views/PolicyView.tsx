@@ -13,11 +13,12 @@ import {
 import type { ReactNode } from "react";
 import { AddressChip } from "../components/AddressChip";
 import { Button, IconButton } from "../components/Button";
+import { WaitRuler } from "../components/Graduation";
 import { LoadFailure } from "../components/LoadFailure";
 import { Notice } from "../components/Notice";
 import { PageHeader } from "../components/PageHeader";
 import { Pill } from "../components/StatusPill";
-import { formatTimestamp, groupThousands } from "../lib/format";
+import { formatDate, groupThousands } from "../lib/format";
 import { multipathDescriptor } from "../lib/descriptor";
 import type {
   Network,
@@ -39,6 +40,7 @@ import {
 } from "../lib/policy";
 import { mutedWords, noteWords } from "../lib/timelocks";
 import { useSnapshot, useWalletPolicy } from "../state/queries";
+import { Register } from "../components/Strip";
 import { useClipboard } from "../state/clipboard";
 import { useMuteTimelockAlert, useTimelockAlerts } from "../state/timelocks";
 import { useSwap } from "../lib/motion";
@@ -47,7 +49,7 @@ import { SaveFailure } from "./settings/primitives";
 /** The `label` style: section names, roles, the estimated date. */
 const LABEL = "font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted";
 
-const CARDS = "grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4";
+const CARDS = "grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] items-start gap-4";
 
 /** What the descriptor says: who can spend, under which locks, and
     whether each path is open right now. One page for every wallet, a
@@ -227,86 +229,95 @@ const GLYPH = { check: Check, clock: Clock, coins: Coins, lock: Lock };
 function BranchCard({ branch, keys }: { branch: PolicyBranch; keys: PolicyKey[] }) {
   const outline = conditionOutline(branch.condition, keys);
   const named = conditionKeys(branch.condition, keys);
+  // One key alone: its chip is the whole condition, name and all.
+  const lone = branch.condition.kind === "key" && named.length > 0;
   const timer = countdown(branch);
   const status = branchStatus(branch);
   const Glyph = GLYPH[status.glyph];
   return (
     <section
       aria-label={`${branch.label} path`}
-      className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-6"
+      className="flex flex-col rounded-lg border border-border bg-surface"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <h2 className={LABEL}>{branch.label}</h2>
-        {/* At the narrowest window the card is 320px wide, and the pill
-            wraps rather than overflow. The coins a block from open are
-            counted as locked by the pill, and said on their own line
-            under it. */}
-        <div className="flex flex-col items-end gap-1">
-          <Pill
-            tone={status.tone}
-            icon={
-              <Glyph size={12} strokeWidth={2} aria-hidden data-glyph={status.glyph} className="shrink-0" />
-            }
-            wrap
-          >
-            {status.text}
-          </Pill>
-          {status.waiting && (
-            <p className="tabular font-ui text-xs text-muted">{status.waiting}</p>
-          )}
+      <div className="flex flex-1 flex-col gap-3 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <h2 className={LABEL}>{branch.label}</h2>
+          {/* At the narrowest window the card is 320px wide, and the pill
+              wraps rather than overflow. The coins a block from open are
+              counted as locked by the pill, and said on their own line
+              under it. */}
+          <div className="flex flex-col items-end gap-1">
+            <Pill
+              tone={status.tone}
+              icon={
+                <Glyph size={12} strokeWidth={2} aria-hidden data-glyph={status.glyph} className="shrink-0" />
+              }
+              wrap
+            >
+              {status.text}
+            </Pill>
+            {status.waiting && (
+              <p className="tabular font-ui text-xs text-muted">{status.waiting}</p>
+            )}
+          </div>
         </div>
-      </div>
 
-      <div>
-        <p className="font-ui text-sm leading-snug text-text">{outline.text}</p>
-        {outline.items.length > 0 && (
-          <ul className="mt-2 flex flex-col gap-1 border-l border-border pl-3">
-            {outline.items.map((item) => (
-              <li key={item} className="font-ui text-sm text-text">
-                {item}
+        {!lone && (
+          <div>
+            <p className="font-ui text-sm leading-snug text-text">{outline.text}</p>
+            {outline.items.length > 0 && (
+              <ul className="mt-2 flex flex-col gap-1 border-l border-border pl-3">
+                {outline.items.map((item) => (
+                  <li key={item} className="font-ui text-sm text-text">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {named.length > 0 && (
+          <ul aria-label="Keys of this path" className="flex flex-wrap gap-1.5">
+            {named.map((key) => (
+              <li
+                key={key.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5"
+              >
+                <span className="font-ui text-xs font-medium text-text">{key.label}</span>
+                {key.fingerprint && (
+                  <span className="font-data text-xs text-muted">{key.fingerprint}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {branch.timelocks.length > 0 && (
+          <ul aria-label="Locks" className="flex flex-col gap-1.5">
+            {branch.timelocks.map((timelock, index) => (
+              <li key={index} className="flex items-start gap-2 font-ui text-[13px] text-text">
+                <span className="flex h-5 shrink-0 items-center text-muted">
+                  <Clock size={14} strokeWidth={1.5} aria-hidden />
+                </span>
+                <span className="tabular leading-5">{timelockText(timelock)}</span>
               </li>
             ))}
           </ul>
         )}
       </div>
-
-      {named.length > 0 && (
-        <ul aria-label="Keys of this path" className="flex flex-wrap gap-1.5">
-          {named.map((key) => (
-            <li
-              key={key.id}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5"
-            >
-              <span className="font-ui text-xs font-medium text-text">{key.label}</span>
-              {key.fingerprint && (
-                <span className="font-data text-xs text-muted">{key.fingerprint}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+      {timer && (
+        <div className="rounded-b-[inherit] border-t border-border/60 bg-strip px-6 py-3">
+          <CountdownBlock timer={timer} />
+        </div>
       )}
-
-      {branch.timelocks.length > 0 && (
-        <ul aria-label="Locks" className="flex flex-col gap-1.5">
-          {branch.timelocks.map((timelock, index) => (
-            <li key={index} className="flex items-start gap-2 font-ui text-[13px] text-text">
-              <span className="flex h-5 shrink-0 items-center text-muted">
-                <Clock size={14} strokeWidth={1.5} aria-hidden />
-              </span>
-              <span className="tabular leading-5">{timelockText(timelock)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {timer && <CountdownBlock timer={timer} />}
     </section>
   );
 }
 
 /** What is left before the path opens: the blocks and the time they
-    come to, the date that makes, and for a relative lock how far the
-    nearest coin has come, or that its count comes with the first sync.
+    come to, for a relative lock how far the nearest coin has come, and
+    the date that makes, or that its count comes with the first sync.
     Neutral throughout; the pill holds the tone. */
 function CountdownBlock({ timer }: { timer: CountdownFigures }) {
   const { remaining, progress, nextCoin } = timer;
@@ -318,9 +329,6 @@ function CountdownBlock({ timer }: { timer: CountdownFigures }) {
           {nextCoin}
         </p>
       )}
-      {remaining.unlocks_at_unix !== null && (
-        <p className={clsx(LABEL, "tabular")}>≈ {formatTimestamp(remaining.unlocks_at_unix)}</p>
-      )}
       {progress !== null && (
         <div
           role="progressbar"
@@ -329,11 +337,19 @@ function CountdownBlock({ timer }: { timer: CountdownFigures }) {
           aria-valuemax={100}
           aria-valuenow={Math.round(progress * 100)}
           aria-valuetext={`${Math.round(progress * 100)}% of the wait`}
-          className="mt-1 h-1 overflow-hidden rounded-full bg-sunken"
+          className="mt-1.5"
         >
-          <div className="h-full rounded-full bg-border" style={{ width: `${progress * 100}%` }} />
+          <WaitRuler progress={progress} />
         </div>
       )}
+      {/* The ruler ends on the day the path opens, so the date stands at
+          its end and how far the wait has come at its start. */}
+      <div className="tabular flex flex-wrap justify-between gap-x-4 text-xs text-muted">
+        {progress !== null && <p aria-hidden>{`${Math.round(progress * 100)}% of the wait`}</p>}
+        {remaining.unlocks_at_unix !== null && (
+          <p>Around {formatDate(remaining.unlocks_at_unix)}</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -344,23 +360,20 @@ function CountdownBlock({ timer }: { timer: CountdownFigures }) {
     fingerprint, the origin, the key shortened around its middle. */
 function KeysSection({ keys }: { keys: PolicyKey[] }) {
   return (
-    <section aria-label="Keys">
-      <h2 className={clsx(LABEL, "mb-2")}>Keys</h2>
-      <ul className="selectable flex flex-col divide-y divide-border/60 rounded-lg border border-border bg-surface">
-        {keys.map((key) => (
-          <li key={key.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-4 py-2.5">
-            <span className="w-14 shrink-0 font-ui text-[13px] font-medium text-text">
-              {key.label}
-            </span>
-            <span className="font-data text-[13px] text-text">{key.fingerprint ?? "—"}</span>
-            {key.origin_path && (
-              <span className="font-data text-[13px] text-muted">{key.origin_path}</span>
-            )}
-            <span className="ml-auto font-data text-[13px] text-muted">{key.key_short}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <Register label="Keys" title="Keys" className="selectable">
+      {keys.map((key) => (
+        <li key={key.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-4 py-2.5">
+          <span className="w-14 shrink-0 font-ui text-[13px] font-medium text-text">
+            {key.label}
+          </span>
+          <span className="font-data text-[13px] text-text">{key.fingerprint ?? "—"}</span>
+          {key.origin_path && (
+            <span className="font-data text-[13px] text-muted">{key.origin_path}</span>
+          )}
+          <span className="ml-auto font-data text-[13px] text-muted">{key.key_short}</span>
+        </li>
+      ))}
+    </Register>
   );
 }
 
