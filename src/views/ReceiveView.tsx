@@ -8,6 +8,7 @@ import {
   RotateCcw,
   SkipForward,
 } from "lucide-react";
+import { groupThousands } from "../lib/format";
 import { useSwap } from "../lib/motion";
 import { clsx } from "clsx";
 import { useEffect, useId, useRef, useState } from "react";
@@ -19,7 +20,8 @@ import { Button } from "../components/Button";
 import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
 import { PageHeader } from "../components/PageHeader";
-import type { AddressEntry, AddressRow } from "../lib/ipc";
+import { ReusedMark } from "../components/ReusedMark";
+import type { AddressEntry, AddressReuse, AddressRow } from "../lib/ipc";
 import {
   useAddressList,
   useRevealReceiveAddress,
@@ -53,6 +55,9 @@ export function unusedBefore(entries: AddressEntry[], position: number): number 
   }
   return entries[position].index - start;
 }
+
+/** Which addresses the cards list. */
+type Listed = "all" | "unused" | "reused";
 
 /** Receive page: the next unused address first (QR, the address in
     full, copy, skip), then the audit of every revealed address, one
@@ -172,8 +177,19 @@ export function ReceiveView({ walletId }: { walletId: string }) {
   const singleAddress = snapshot.data?.meta.kind.type === "single_address";
   const unusedOnly = useUi((state) => state.receiveUnusedOnly);
   const setUnusedOnly = useUi((state) => state.setReceiveUnusedOnly);
+  // The reused addresses alone, for this visit: a look, not a setting.
+  // Nothing left to show, after a sync, and the list is back for good.
+  const [askedReused, setAskedReused] = useState(false);
+  const reuse = list.data?.reuse;
+  const reused = reuse?.kind === "addresses" && reuse.count > 0 ? reuse : null;
+  const showReused = askedReused && reused !== null;
+  if (askedReused && list.data && !reused) setAskedReused(false);
   // Not before the wallet is read: a watched address is never filtered.
-  const filtered = unusedOnly && snapshot.data !== undefined && !singleAddress;
+  const listed: Listed = showReused
+    ? "reused"
+    : unusedOnly && snapshot.data !== undefined && !singleAddress
+      ? "unused"
+      : "all";
   // A watched address, or a descriptor with no wildcard, has one address
   // to give, always the one shown before: nothing to warn about.
   const oneAddress = singleAddress || (settled && entries.length === 1);
@@ -198,7 +214,15 @@ export function ReceiveView({ walletId }: { walletId: string }) {
           // the wallet, so the switch never shows only to go.
           snapshot.data &&
           !singleAddress && (
-            <UnusedOnlySwitch checked={unusedOnly} onChange={setUnusedOnly} />
+            // Off while the reused ones are shown: the two never list
+            // together, and turning it on leaves them.
+            <UnusedOnlySwitch
+              checked={unusedOnly && !showReused}
+              onChange={(on) => {
+                setAskedReused(false);
+                setUnusedOnly(on);
+              }}
+            />
           )
         }
       />
@@ -386,12 +410,20 @@ export function ReceiveView({ walletId }: { walletId: string }) {
         )}
         {list.data && (
           <>
+            {reused && (
+              <ReusedNote
+                className={arriveList}
+                count={reused.count}
+                shown={showReused}
+                onShow={setAskedReused}
+              />
+            )}
             <AddressCard
               className={arriveList}
               title={singleAddress ? "Watched address" : "External"}
               hint={singleAddress ? undefined : "Receive addresses, in derivation order."}
-              rows={list.data.external}
-              unusedOnly={filtered}
+              rows={showReused ? reused.external : list.data.external}
+              listed={listed}
               capped={list.data.truncated && list.data.external.length >= LISTED_CAP}
             />
             {!singleAddress && (
@@ -399,21 +431,77 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                 className={arriveList}
                 title="Change"
                 hint="Internal addresses used by outgoing transactions."
-                rows={list.data.internal}
-                unusedOnly={filtered}
+                rows={showReused ? reused.internal : list.data.internal}
+                listed={listed}
                 capped={list.data.truncated && list.data.internal.length >= LISTED_CAP}
                 empty="No change addresses revealed yet."
               />
             )}
-            {list.data.truncated && (
+            {(showReused ? reused.truncated : list.data.truncated) && (
               <p className="font-ui text-xs text-muted">
-                Long keychains are capped: only the first {LISTED_CAP} addresses of each are listed.
+                {showReused
+                  ? `Only the first ${LISTED_CAP} reused addresses of each keychain are listed.`
+                  : `Long keychains are capped: only the first ${LISTED_CAP} addresses of each are listed.`}
               </p>
+            )}
+            {reuse?.kind === "one_address" && reuse.payments > 1 && (
+              <p className="font-ui text-xs text-muted">{oneAddressWords(reuse)}</p>
             )}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** The one line a wallet with a single address gets: it is used for
+    every payment by nature, so nothing is marked. The count stops at the
+    history loaded, and says so. */
+function oneAddressWords({
+  payments,
+  partial,
+}: Extract<AddressReuse, { kind: "one_address" }>): string {
+  const paid = groupThousands(String(payments));
+  return partial
+    ? `Of the transactions loaded so far, ${paid} paid this address, and anyone who knows it can link them together.`
+    : `${paid} transactions paid this address, and anyone who knows it can link them together.`;
+}
+
+/** The addresses more than one transaction paid: how many there are,
+    what it changes, what to do, and the way to list them alone. Grey: it
+    already happened, and no coin is at risk. */
+function ReusedNote({
+  count,
+  shown,
+  onShow,
+  className,
+}: {
+  count: number;
+  shown: boolean;
+  onShow: (shown: boolean) => void;
+  className?: string;
+}) {
+  return (
+    <Notice
+      tone="neutral"
+      className={className}
+      action={
+        <Button variant="secondary" size="sm" onTint onClick={() => onShow(!shown)}>
+          {shown ? "Back to the list" : count === 1 ? "Show it" : "Show them"}
+        </Button>
+      }
+    >
+      <span className="tabular font-medium text-text">
+        {count === 1
+          ? "1 address was used for more than one payment."
+          : `${groupThousands(String(count))} addresses were used for more than one payment.`}
+      </span>
+      <span className="mt-0.5 block text-pretty">
+        Anyone who knows such an address can link its payments together. Your bitcoin is not at
+        risk, and anyone can pay an old address without asking you. Give a new address each time
+        to keep the next payments apart.
+      </span>
+    </Notice>
   );
 }
 
@@ -426,7 +514,7 @@ function AddressCard({
   rows,
   empty,
   className,
-  unusedOnly = false,
+  listed: filter,
   capped = false,
 }: {
   title: string;
@@ -434,15 +522,16 @@ function AddressCard({
   rows: AddressRow[];
   empty?: string;
   className?: string;
-  /** Lists only the rows never seen on chain. The count beside the
-      title still tells all of them, so what is left out shows. */
-  unusedOnly?: boolean;
+  /** `unused` lists only the rows never seen on chain; the count
+      beside the title still tells all of them, so what is left out
+      shows. `reused` says `rows` are the reused ones already. */
+  listed: Listed;
   /** Only the first addresses of the keychain came: one used up to
       the cap says nothing of those past it. */
   capped?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const listed = unusedOnly ? rows.filter((row) => !row.used) : rows;
+  const listed = filter === "unused" ? rows.filter((row) => !row.used) : rows;
   const shown = expanded ? listed : listed.slice(0, FOLDED_ROWS);
   const hidden = listed.length - shown.length;
   const used = rows.filter((row) => row.used).length;
@@ -458,7 +547,7 @@ function AddressCard({
           {rows.length > 0 && (
             <span className="tabular rounded-full bg-sunken px-2 py-0.5 font-ui text-[11px] font-medium text-muted">
               {rows.length}
-              {used > 0 && ` · ${used} used`}
+              {filter === "reused" ? " reused" : used > 0 && ` · ${used} used`}
             </span>
           )}
         </h2>
@@ -467,7 +556,9 @@ function AddressCard({
       {listed.length === 0 ? (
         <p className="px-3 pb-4 pt-1 font-ui text-sm text-muted">
           {rows.length === 0
-            ? (empty ?? "Nothing here yet.")
+            ? filter === "reused"
+              ? "No address in this list was reused."
+              : (empty ?? "Nothing here yet.")
             : capped
               ? `The first ${LISTED_CAP} addresses have all been used.`
               : "Every address in this list has been used."}
@@ -498,7 +589,12 @@ function AddressCard({
                 >
                   <td className="tabular px-3 py-2 text-[13px] text-muted">{row.index}</td>
                   <td className="px-3 py-2">
-                    <AddressChip value={row.address} tail={10} fit />
+                    <span className="flex items-center gap-2">
+                      <span className="flex min-w-0">
+                        <AddressChip value={row.address} tail={10} fit />
+                      </span>
+                      {row.reused && <ReusedMark />}
+                    </span>
                   </td>
                   <td className="px-3 py-2">
                     <StatusChip used={row.used} />

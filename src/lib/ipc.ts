@@ -245,6 +245,8 @@ export interface TxDetail {
   vsize: number;
   fee_rate_sat_vb: number | null;
   extras: TxExtras | null;
+  /** The wallet's own addresses in it that are reused. */
+  reused_addresses: string[];
 }
 
 export interface UtxoInfo {
@@ -257,6 +259,8 @@ export interface UtxoInfo {
   confirmations: number;
   keychain: "external" | "internal" | null;
   derivation_index: number | null;
+  /** The address holding it is reused. */
+  reused: boolean;
 }
 
 export interface AddressEntry {
@@ -278,13 +282,36 @@ export interface AddressRow {
   address: string;
   used: boolean;
   balance_sats: number;
+  /** At least two transactions paid it; never in a wallet with one
+      address to give. */
+  reused: boolean;
 }
+
+/** What the core says of the addresses several transactions paid. */
+export type AddressReuse =
+  | {
+      kind: "addresses";
+      /** All of them, past the cap of the lists too. */
+      count: number;
+      external: AddressRow[];
+      internal: AddressRow[];
+      /** A keychain has more of them than are listed. */
+      truncated: boolean;
+    }
+  | {
+      /** One address to give, which every payment goes to. */
+      kind: "one_address";
+      payments: number;
+      /** Older transactions are left to load, and not counted. */
+      partial: boolean;
+    };
 
 /** Revealed addresses by keychain, capped server-side (audit view). */
 export interface AddressList {
   external: AddressRow[];
   internal: AddressRow[];
   truncated: boolean;
+  reuse: AddressReuse;
 }
 
 export type ExportDirection = "incoming" | "outgoing";

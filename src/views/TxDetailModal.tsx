@@ -42,6 +42,7 @@ import { UnitAmount, useAmountText, useFiatValue } from "../components/Amount";
 import { Button, IconButton } from "../components/Button";
 import { OpenFailure, useExplorer } from "../components/ExternalLink";
 import { Modal } from "../components/Modal";
+import { ReusedMark } from "../components/ReusedMark";
 import { StatusPill } from "../components/StatusPill";
 import { TxDiagram } from "../components/TxDiagram";
 import type { TxBranch } from "../components/TxDiagram";
@@ -88,6 +89,7 @@ export function TxDetailModal({ walletId, network }: { walletId: string; network
                 ios={detail.data.inputs}
                 side="in"
                 extras={detail.data.extras}
+                reused={detail.data.reused_addresses}
                 coinbaseValue={coinbaseReward(detail.data)}
               />
               <IoList
@@ -95,6 +97,7 @@ export function TxDetailModal({ walletId, network }: { walletId: string; network
                 ios={detail.data.outputs}
                 side="out"
                 extras={detail.data.extras}
+                reused={detail.data.reused_addresses}
                 coinbaseValue={null}
               />
             </div>
@@ -521,12 +524,15 @@ function IoList({
   ios,
   side,
   extras,
+  reused,
   coinbaseValue,
 }: {
   title: string;
   ios: TxIo[];
   side: "in" | "out";
   extras: TxExtras | null;
+  /** The wallet's own addresses that are reused. */
+  reused: string[];
   /** Sum of the outputs: what a coinbase input actually creates. */
   coinbaseValue: number | null;
 }) {
@@ -584,8 +590,9 @@ function IoList({
                 ) : io.address ? (
                   // No sub-line under the address: the role chip beside
                   // it carries the same words in its tooltip.
-                  <span>
+                  <span className="flex flex-wrap items-center gap-2">
                     <AddressChip value={io.address} head={10} tail={8} emphasis={mine} />
+                    {mine && reused.includes(io.address) && <ReusedMark />}
                   </span>
                 ) : (
                   <span className="font-ui text-[13px] text-muted">
