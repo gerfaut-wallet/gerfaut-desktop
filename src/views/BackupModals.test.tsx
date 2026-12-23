@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PRIVATE_KEY_NOT_A_BACKUP } from "../lib/ipc";
-import type { BackupPreview, WalletMeta } from "../lib/ipc";
+import type { BackupPreview, BackupWalletPreview, ImportReport, WalletMeta } from "../lib/ipc";
 import { useUi } from "../state/store";
 import { BackupExportModal, BackupRestoreModal } from "./BackupModals";
 
@@ -963,9 +963,10 @@ describe("restoring a backup", () => {
     expect(chosen).toHaveAccessibleName(/Its receive addresses go on after index 4\./);
     expect(screen.getByRole("checkbox", { name: /Donations/ })).not.toHaveAccessibleName(/index/);
 
-    // Nothing chosen, no restore can run, and nothing moves.
+    // Nothing chosen, the watched wallet can still be brought up.
     await user.click(chosen);
-    expect(screen.queryByText(moves)).not.toBeInTheDocument();
+    expect(travel).toHaveAccessibleName(moves);
+    expect(screen.getByRole("button", { name: "Update receive addresses" })).toBeEnabled();
     await user.click(chosen);
 
     const toasts: (string | null)[] = [];
@@ -975,6 +976,83 @@ describe("restoring a backup", () => {
       expect(toasts).toContain("1 wallet restored · Travel moved up to index 9"),
     );
     unsubscribe();
+  });
+
+  /** A backup whose wallets are all watched already still has something
+      to bring: the addresses its device handed out. With nothing to
+      bring at all, the screen says so and offers no button. */
+  async function openWatched(wallets: BackupWalletPreview[], report?: Partial<ImportReport>) {
+    const sent: unknown[] = [];
+    mockIPC((cmd, args) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return { ...PREVIEW, wallets };
+        case "import_backup":
+          sent.push((args as { choices: unknown }).choices);
+          return {
+            added: [],
+            skipped: wallets.length,
+            settings_applied: false,
+            refused: [],
+            caught_up: [],
+            ...report,
+          };
+        case "sync_all":
+          return { reports: [], failures: [] };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    const onClose = vi.fn();
+    renderModal(<BackupRestoreModal open onClose={onClose} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText(wallets[0].name);
+    const toasts: (string | null)[] = [];
+    onTestFinished(useUi.subscribe((state) => toasts.push(state.toast)));
+    return { user, sent, toasts, onClose };
+  }
+
+  it("updates the receive addresses when every wallet is watched already", async () => {
+    const savings = PREVIEW.wallets[1];
+    const { user, sent, toasts } = await openWatched(
+      [
+        { ...savings, index: 0, name: "Travel", last_receive_index: 9 },
+        { ...savings, index: 1, name: "Donations" },
+      ],
+      { caught_up: [{ wallet_id: "travel", name: "Travel", last_receive_index: 9 }] },
+    );
+
+    expect(
+      screen.getByText(/^No wallet to add\. This only updates the receive addresses/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Travel/ })).toHaveAccessibleName(
+      /up to index 9\./,
+    );
+    await user.click(screen.getByRole("button", { name: "Update receive addresses" }));
+
+    await waitFor(() => expect(toasts).toContain("Travel moved up to index 9"));
+    expect(sent).toEqual([{ indexes: [], apply_settings: false }]);
+  });
+
+  it("says there is nothing to restore, and offers only the settings", async () => {
+    const savings = { ...PREVIEW.wallets[1], index: 0 };
+    const { user, sent, toasts } = await openWatched([savings], { settings_applied: true });
+
+    expect(screen.getByText(/^Nothing to restore\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /restore|update/i })).not.toBeInTheDocument();
+    // The one in the header, and the one that stands where Cancel was.
+    expect(screen.getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("switch", { name: "Apply node settings" }));
+    await user.click(screen.getByRole("button", { name: "Apply node settings" }));
+    await waitFor(() => expect(toasts).toContain("Settings applied"));
+    expect(sent).toEqual([{ indexes: [], apply_settings: true }]);
   });
 
   /** Two things a backup's settings can do to someone's privacy that the
