@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - "Report a problem" in Settings › About now opens gerfaut-wallet.com/issues/desktop, which leads to the issues of this repository.
 - Picking something that is not a file as a backup, such as a pipe or a device, now says so. It used to be called a file far too large.
 - The built-in Tor is arti 0.49, which brings SQLite 3.54.
+- Through Tor, live watch, syncs, broadcasts, the price and the update check each use a circuit of their own, and every broadcast takes a new one. Before, the price and the update check could leave Tor by the same relay, which then saw both. All your wallets still sync over the same circuit. With your own Tor, this works as long as it separates connections by SOCKS username and password, which Tor does by default.
 - When one wallet cannot be read, "All wallets" still shows the total of the others and counts that one among the wallets not synced yet.
 
 ### Fixed
@@ -31,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Over Electrum, a watched address that showed a spend as a payment received for its change, read that way by an earlier version, is corrected at the next sync.
 - On a very active watched address, an older transaction you had loaded could leave the list at the next sync. It stays now. The balance was right all along.
 - On a wallet that watches a single address, the list of transactions could skip some of them, without "Load older transactions" to bring them back, when more than a thousand had been confirmed since the last sync. The list now stops where the sync did, and "Load older transactions" reads the rest. A wallet that already has such a gap shows its whole history again once you remove it and add it back.
+- Through Tor, the price from mempool.space, and its history for the charts, now come from its `.onion` address. Its site left most Tor exit relays without an answer, so the price often stayed missing. Without Tor, nothing changes.
+- When a Tor circuit fails, or stays silent for 15 seconds, the built-in Tor tries once more on another one, whatever the server. Before, it only did so for a `.onion` server, after 30 seconds of silence, and one bad relay was enough for the price or the update check to fail.
 
 ### Security
 
