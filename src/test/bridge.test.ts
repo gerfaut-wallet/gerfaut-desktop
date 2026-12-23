@@ -201,6 +201,7 @@ const txDetail = object<ipc.TxDetail>("TxDetail")({
   vsize: num,
   fee_rate_sat_vb: nullable(num),
   extras: nullable(txExtras),
+  reused_addresses: array(str),
 });
 const keychain: Schema<NonNullable<ipc.UtxoInfo["keychain"]>> = literal("Keychain", "external", "internal");
 const utxoInfo = object<ipc.UtxoInfo>("UtxoInfo")({
@@ -212,6 +213,7 @@ const utxoInfo = object<ipc.UtxoInfo>("UtxoInfo")({
   confirmations: num,
   keychain: nullable(keychain),
   derivation_index: nullable(num),
+  reused: bool,
 });
 const addressEntry = object<ipc.AddressEntry>("AddressEntry")({
   index: num,
@@ -220,11 +222,22 @@ const addressEntry = object<ipc.AddressEntry>("AddressEntry")({
   derivation: nullable(str),
   revealed: bool,
 });
-const addressRow = object<ipc.AddressRow>("AddressRow")({ index: num, address: str, used: bool, balance_sats: num });
+const addressRow = object<ipc.AddressRow>("AddressRow")({
+  index: num,
+  address: str,
+  used: bool,
+  balance_sats: num,
+  reused: bool,
+});
+const addressReuse = tagged<ipc.AddressReuse>("AddressReuse")("kind", {
+  addresses: { count: num, external: array(addressRow), internal: array(addressRow), truncated: bool },
+  one_address: { payments: num, partial: bool },
+});
 const addressList = object<ipc.AddressList>("AddressList")({
   external: array(addressRow),
   internal: array(addressRow),
   truncated: bool,
+  reuse: addressReuse,
 });
 const exportDirection: Schema<ipc.ExportDirection> = literal("ExportDirection", "incoming", "outgoing");
 const exportOptions = object<ipc.ExportOptions>("ExportOptions")({
@@ -869,6 +882,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   AbsoluteLock: absoluteLock,
   AddressEntry: addressEntry,
   AddressList: addressList,
+  AddressReuse: addressReuse,
   AddressRow: addressRow,
   AppLock: appLock,
   BackendCheck: backendCheck,

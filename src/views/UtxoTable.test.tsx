@@ -23,6 +23,7 @@ function utxo(vout: number, confirmations: number): UtxoInfo {
     confirmations,
     keychain: "external",
     derivation_index: vout,
+    reused: false,
   };
 }
 
@@ -50,6 +51,15 @@ function rowOf(vout: number): HTMLElement {
 }
 
 describe("UtxoTable", () => {
+  it("marks the coins of a reused address", () => {
+    renderTable([{ ...utxo(0, 12), reused: true }, utxo(1, 12)]);
+    expect(within(rowOf(0)).getByText("Reused")).toBeInTheDocument();
+    expect(within(rowOf(1)).queryByText("Reused")).not.toBeInTheDocument();
+    // The button's label hides the mark inside it, so it says it too.
+    expect(within(rowOf(0)).getByRole("button", { name: "Copy reused address" })).toBeInTheDocument();
+    expect(within(rowOf(1)).getByRole("button", { name: "Copy address" })).toBeInTheDocument();
+  });
+
   /** A coin counts its blocks like a transaction does: the pill and
       the pie under six, the muted check from six on. */
   it("gives each coin its standing", () => {

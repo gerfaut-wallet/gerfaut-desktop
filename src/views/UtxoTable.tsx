@@ -1,11 +1,12 @@
 import { clsx } from "clsx";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Clock, Copy } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { UtxoInfo } from "../lib/ipc";
 import { MASKED, MASKED_SPOKEN, formatAmount, formatBlocks, truncateMiddle } from "../lib/format";
 import { coinWords, type NamedBranch } from "../lib/policy";
 import { useFiatValue } from "../components/Amount";
 import { EmptyState } from "../components/EmptyState";
+import { ReusedMark } from "../components/ReusedMark";
 import { HEADER_CELL, StateCell } from "../components/StateCell";
 import { useClipboard } from "../state/clipboard";
 import { useUi } from "../state/store";
@@ -20,11 +21,37 @@ const TH = clsx(
   HEADER_CELL,
 );
 
-/** Under 760px of table, the outpoint gives its room to the address:
-    both cut in the middle no longer fit beside the figures. */
-const OUTPOINT = "@max-[760px]:hidden";
-/** The same, 168px further out, when the delay column takes its room. */
-const OUTPOINT_TIMED = "@max-[928px]:hidden";
+/** Which columns give their room up as the table narrows, so that the
+    address, and its mark when it has one, are never covered. The others
+    take 384px, the fiat value 112 and the delay 168; an address and its
+    mark want 226. First the outpoint, whose coin the address still
+    names, then the fiat value, then the age, which the delay counts too. */
+function hiddenUnder({
+  marked,
+  fiat,
+  timed,
+}: {
+  marked: boolean;
+  fiat: boolean;
+  timed: boolean;
+}): Record<"outpoint" | "fiat" | "age", string> {
+  const outpoint = !marked
+    ? timed
+      ? "@max-[928px]:hidden"
+      : "@max-[760px]:hidden"
+    : timed
+      ? fiat
+        ? "@max-[1116px]:hidden"
+        : "@max-[1004px]:hidden"
+      : fiat
+        ? "@max-[948px]:hidden"
+        : "@max-[836px]:hidden";
+  return {
+    outpoint,
+    fiat: timed ? "@max-[890px]:hidden" : marked ? "@max-[722px]:hidden" : "",
+    age: timed ? "@max-[778px]:hidden" : "",
+  };
+}
 
 /** Age as a coin tells it, with no hour made up: in the mempool, then
     its depth in blocks. Under six, the state column already counts the
@@ -59,6 +86,11 @@ export function UtxoTable({
   }
 
   const showFiat = fiatEnabled && !masked;
+  const hidden = hiddenUnder({
+    marked: utxos.some((utxo) => utxo.reused),
+    fiat: showFiat,
+    timed: timed !== null,
+  });
   // Hidden amounts do not sort: the order alone would tell the biggest
   // coin from the smallest.
   const order = masked && sort?.key === "amount" ? null : sort;
@@ -121,17 +153,17 @@ export function UtxoTable({
             </th>
             {sortHeader("amount", "Amount", "w-[152px]")}
             {showFiat && (
-              <th scope="col" className={clsx(TH, "w-[112px] text-right")}>
+              <th scope="col" className={clsx(TH, "w-[112px] text-right", hidden.fiat)}>
                 Value
               </th>
             )}
             <th scope="col" className={TH}>
               Address
             </th>
-            <th scope="col" className={clsx(TH, timed ? OUTPOINT_TIMED : OUTPOINT)}>
+            <th scope="col" className={clsx(TH, hidden.outpoint)}>
               Outpoint
             </th>
-            {sortHeader("age", "Age", "w-[120px]")}
+            {sortHeader("age", "Age", clsx("w-[120px]", hidden.age))}
             {timed && (
               <th scope="col" className={clsx(TH, "w-[168px]")}>
                 {timed.name}
@@ -146,6 +178,7 @@ export function UtxoTable({
               utxo={utxo}
               showFiat={showFiat}
               timed={timed}
+              hidden={hidden}
             />
           ))}
         </tbody>
@@ -158,10 +191,12 @@ function UtxoRow({
   utxo,
   showFiat,
   timed,
+  hidden,
 }: {
   utxo: UtxoInfo;
   showFiat: boolean;
   timed: NamedBranch | null;
+  hidden: ReturnType<typeof hiddenUnder>;
 }) {
   const { masked, unit } = useUi();
   const fiat = useFiatValue(utxo.value_sats);
@@ -182,19 +217,26 @@ function UtxoRow({
         )}
       </td>
       {showFiat && (
-        <td className="truncate px-3 text-right tabular text-[13px] text-muted">{fiat ?? ""}</td>
+        <td className={clsx("truncate px-3 text-right tabular text-[13px] text-muted", hidden.fiat)}>
+          {fiat ?? ""}
+        </td>
       )}
       <td className="px-3">
         {utxo.address ? (
-          <CopyText value={utxo.address} what="address" head={8} />
+          <CopyText
+            value={utxo.address}
+            what={utxo.reused ? "reused address" : "address"}
+            head={8}
+            mark={utxo.reused && <ReusedMark />}
+          />
         ) : (
           <span className="font-ui text-[13px] text-muted">No address</span>
         )}
       </td>
-      <td className={clsx("px-3", timed ? OUTPOINT_TIMED : OUTPOINT)}>
+      <td className={clsx("px-3", hidden.outpoint)}>
         <CopyText value={`${utxo.txid}:${utxo.vout}`} what="outpoint" head={8} />
       </td>
-      <td className="truncate px-3 text-right tabular text-[13px] text-muted">
+      <td className={clsx("truncate px-3 text-right tabular text-[13px] text-muted", hidden.age)}>
         {age(utxo.confirmations)}
       </td>
       {timed && (
@@ -234,8 +276,19 @@ function CoinDelay({ timed, outpoint }: { timed: NamedBranch; outpoint: string }
 }
 
 /** An identifier as bare mono text, cut in the middle; the whole cell
-    height is its copy target, the icon shows on row hover and on focus. */
-function CopyText({ value, what, head }: { value: string; what: string; head: number }) {
+    height is its copy target, the icon shows on row hover and on focus.
+    `mark` follows the text; the label hides it, so `what` says it too. */
+function CopyText({
+  value,
+  what,
+  head,
+  mark,
+}: {
+  value: string;
+  what: string;
+  head: number;
+  mark?: ReactNode;
+}) {
   const clipboard = useClipboard();
   return (
     <button
@@ -248,6 +301,7 @@ function CopyText({ value, what, head }: { value: string; what: string; head: nu
       {/* A fixed cut, one ellipsis and no gap: a head cut to the room
           there is left the part of a glyph cell the ellipsis missed. */}
       <span className="min-w-0 whitespace-nowrap">{truncateMiddle(value, head, 6)}</span>
+      {mark}
       {clipboard.copied ? (
         <Check size={14} strokeWidth={1.5} aria-hidden className="shrink-0 text-confirmed" />
       ) : (

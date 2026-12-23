@@ -69,6 +69,7 @@ const DETAIL: TxDetail = {
     sigops: 1,
     raw_hex: "02000000abcdef",
   },
+  reused_addresses: [],
 };
 
 /** The wallet is on the active network, as every wallet on screen is. */
@@ -100,6 +101,17 @@ describe("TxDetailModal", () => {
   beforeEach(() => {
     opener.openLink.mockClear();
     useUi.setState({ selectedTxid: null, explorerAck: false, fiatEnabled: false });
+  });
+
+  it("marks the wallet's own addresses that are reused, on both sides", async () => {
+    open({ ...DETAIL, reused_addresses: ["tb1qmine", "tb1qchange"] });
+    expect(await screen.findAllByText("Reused")).toHaveLength(2);
+  });
+
+  it("marks nothing in a transaction whose addresses were paid once", async () => {
+    open();
+    await screen.findByText("RBF");
+    expect(screen.queryByText("Reused")).not.toBeInTheDocument();
   });
 
   it("names the replaceable flag the way the chain names it", async () => {

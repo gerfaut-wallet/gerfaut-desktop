@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type {
   AddressEntry,
+  AddressReuse,
   BranchTone,
   LockVerdict,
   ParsedInput,
@@ -111,6 +112,15 @@ const SNAPSHOT: WalletSnapshot = {
     },
   ],
   tip_height: 200_000,
+  truncated: false,
+};
+
+/** What the core answers when no address was paid twice. */
+const NO_REUSE: AddressReuse = {
+  kind: "addresses",
+  count: 0,
+  external: [],
+  internal: [],
   truncated: false,
 };
 
@@ -630,6 +640,7 @@ function walletIpc(
             confirmations: 11,
             keychain: "external",
             derivation_index: 0,
+            reused: false,
           },
         ];
       case "receive_addresses":
@@ -679,6 +690,7 @@ function walletIpc(
             { index: 0, address: "tb1qchangezero", used: true, balance_sats: 0 },
           ],
           truncated: false,
+          reuse: NO_REUSE,
         };
       default:
         throw new Error(`unexpected command ${cmd} ${JSON.stringify(args)}`);
@@ -2345,6 +2357,7 @@ describe("display settings", () => {
             vsize: 141,
             fee_rate_sat_vb: 1.5,
             extras: null,
+            reused_addresses: [],
           }),
         },
       );
@@ -2402,6 +2415,7 @@ describe("display settings", () => {
             external: [0, 1, 2, 3, 4, 5].map((i) => row(i, 0)).concat(row(6, 150_000)),
             internal: [],
             truncated: false,
+            reuse: NO_REUSE,
           }),
         },
       );
@@ -2837,6 +2851,7 @@ describe("unused addresses only", () => {
         external: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => row(i, i < 2)),
         internal: [],
         truncated: false,
+        reuse: NO_REUSE,
       }),
     });
     await openReceive();
@@ -2857,6 +2872,7 @@ describe("unused addresses only", () => {
         })),
         internal: [{ index: 0, address: "tb1qchangezero", used: true, balance_sats: 0 }],
         truncated: true,
+        reuse: NO_REUSE,
       }),
     });
     await openReceive();
@@ -2864,6 +2880,161 @@ describe("unused addresses only", () => {
     expect(within(external).getByText("The first 200 addresses have all been used.")).toBeInTheDocument();
     const change = screen.getByRole("region", { name: "Change" });
     expect(within(change).getByText("Every address in this list has been used.")).toBeInTheDocument();
+  });
+});
+
+/** The addresses more than one transaction paid. The core says which
+    they are; the page tells how many, and lists them alone. */
+describe("reused addresses", () => {
+  const UNUSED_ONLY = "receive.unused_only";
+
+  const row = (index: number, reused: boolean, used = reused) => ({
+    index,
+    address: `tb1qaddress${index}`,
+    used,
+    balance_sats: 0,
+    reused,
+  });
+
+  function withReuse(reuse: AddressReuse, overrides: Parameters<typeof walletIpc>[0] = {}) {
+    walletIpc({
+      address_list: () => ({
+        external: [row(0, true), row(1, false, true), row(2, false)],
+        internal: [row(9, false, true)],
+        truncated: false,
+        reuse,
+      }),
+      ...overrides,
+    });
+  }
+
+  const TWO: AddressReuse = {
+    kind: "addresses",
+    count: 2,
+    external: [row(0, true), row(431, true)],
+    internal: [],
+    truncated: false,
+  };
+
+  async function openReceive() {
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    await user.click(sidebar().getByRole("button", { name: "Receive" }));
+    await screen.findByRole("region", { name: "External" });
+    return user;
+  }
+
+  it("marks the address, and only that one", async () => {
+    withReuse(TWO);
+    await openReceive();
+    const marks = screen.getAllByText("Reused");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("tr")).toHaveTextContent("tb1qaddress0");
+    // A fact, not an alarm: neither the red of "Used" nor an amber.
+    expect(marks[0].className).toContain("text-muted");
+  });
+
+  it("counts them once, lists them alone and comes back", async () => {
+    withReuse(TWO);
+    const user = await openReceive();
+    expect(screen.getByText("2 addresses were used for more than one payment.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "External" })).not.toHaveTextContent("tb1qaddress431");
+
+    await user.click(screen.getByRole("button", { name: "Show them" }));
+    const external = screen.getByRole("region", { name: "External" });
+    expect(within(external).getAllByRole("row")).toHaveLength(1 + 2);
+    // One the audit list is too long to hold is here as well.
+    expect(external).toHaveTextContent("tb1qaddress431");
+    expect(within(external).getByText("2 reused")).toBeInTheDocument();
+    const change = screen.getByRole("region", { name: "Change" });
+    expect(within(change).getByText("No address in this list was reused.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to the list" }));
+    expect(within(screen.getByRole("region", { name: "External" })).getAllByRole("row")).toHaveLength(1 + 3);
+  });
+
+  it("says nothing when no address was reused", async () => {
+    withReuse(NO_REUSE);
+    await openReceive();
+    expect(screen.queryByText(/more than one payment/)).not.toBeInTheDocument();
+  });
+
+  /** The two lists have nothing in common: one asked for, the other
+      steps back, and what the person had set is not touched. */
+  it("never lists the reused and the unused together", async () => {
+    const written: unknown[] = [];
+    withReuse(TWO, {
+      get_settings: () => ({ ...SETTINGS, app_prefs: { ...SETTINGS.app_prefs, [UNUSED_ONLY]: "1" } }),
+      set_app_pref: (args) => {
+        written.push([args.key, args.value]);
+      },
+    });
+    const user = await openReceive();
+    const toggle = screen.getByRole("switch", { name: "Unused addresses only" });
+    expect(toggle).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Show them" }));
+    expect(toggle).not.toBeChecked();
+    expect(screen.getAllByText("Reused")).toHaveLength(2);
+    expect(written).toEqual([]);
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(screen.queryByText("Reused")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Fresh")).toHaveLength(1);
+  });
+
+  it("does not list them alone again once none was left", async () => {
+    let reuse: AddressReuse = TWO;
+    withReuse(TWO, {
+      address_list: () => ({
+        external: [row(0, reuse === TWO), row(1, false, true), row(2, false)],
+        internal: [],
+        truncated: false,
+        reuse,
+      }),
+    });
+    const user = await openReceive();
+    await user.click(screen.getByRole("button", { name: "Show them" }));
+
+    // The second payment was replaced, then another one arrived.
+    reuse = NO_REUSE;
+    await user.click(screen.getByRole("button", { name: "Sync all" }));
+    await waitFor(() => expect(screen.queryByText("Reused")).not.toBeInTheDocument());
+    reuse = TWO;
+    await user.click(screen.getByRole("button", { name: "Sync all" }));
+    expect(await screen.findByRole("button", { name: "Show them" })).toBeInTheDocument();
+    expect(screen.getAllByText("Fresh")).toHaveLength(1);
+  });
+
+  it("tells a wallet with one address so once, without a mark", async () => {
+    walletIpc({
+      address_list: () => ({
+        external: [row(0, false, true)],
+        internal: [],
+        truncated: false,
+        reuse: { kind: "one_address", payments: 1_204, partial: false },
+      }),
+    });
+    await openReceive();
+    expect(
+      screen.getByText(/^1.204 transactions paid this address, and anyone who knows it can link them together\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Reused")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show them/ })).not.toBeInTheDocument();
+  });
+
+  it("says the count stops at the history loaded", async () => {
+    withReuse({ kind: "one_address", payments: 12, partial: true });
+    await openReceive();
+    expect(screen.getByText(/^Of the transactions loaded so far, 12 paid this address/)).toBeInTheDocument();
+  });
+
+  it("says nothing of a single address one transaction paid", async () => {
+    withReuse({ kind: "one_address", payments: 1, partial: false });
+    await openReceive();
+    expect(screen.queryByText(/paid this address/)).not.toBeInTheDocument();
   });
 });
 
@@ -2899,6 +3070,7 @@ describe("transaction detail", () => {
         ],
         vsize: 141,
         fee_rate_sat_vb: 1.5,
+        reused_addresses: [],
         extras: {
           size_bytes: 215,
           vsize: 141,
@@ -3028,6 +3200,7 @@ describe("receive page audit", () => {
         external: manyExternal,
         internal: [{ index: 0, address: "tb1qchangezero", used: true, balance_sats: 0 }],
         truncated: false,
+        reuse: NO_REUSE,
       }),
     }),
   );
