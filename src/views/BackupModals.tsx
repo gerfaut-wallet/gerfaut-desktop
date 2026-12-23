@@ -63,29 +63,82 @@ function leftOut(preview: BackupPreview | null, report: ImportReport): string[] 
   return names;
 }
 
-/** " · 1 left out: Handed over", " · 2 left out", or nothing. */
-export function leftOutWords(names: string[]): string {
+/** "1 left out: Handed over", "2 left out", or nothing. */
+function leftOutWords(names: string[]): string {
   if (names.length === 0) return "";
-  return names.length === 1 ? ` · 1 left out: ${names[0]}` : ` · ${names.length} left out`;
+  return names.length === 1 ? `1 left out: ${names[0]}` : `${names.length} left out`;
 }
 
-/** " · Travel moved up to index 9", " · 2 wallets moved up", or nothing. */
-export function caughtUpWords(wallets: CaughtUpWallet[]): string {
+/** "Travel moved up to index 9", "2 wallets moved up", or nothing. */
+function caughtUpWords(wallets: CaughtUpWallet[]): string {
   if (wallets.length === 0) return "";
   const [only] = wallets;
   return wallets.length === 1
-    ? ` · ${only.name} moved up to index ${only.last_receive_index}`
-    : ` · ${wallets.length} wallets moved up`;
+    ? `${only.name} moved up to index ${only.last_receive_index}`
+    : `${wallets.length} wallets moved up`;
+}
+
+/** What a restore did, each part said only when it happened: one that
+    only brought watched wallets up restored none. */
+function restoredWords(report: ImportReport, elsewhere: boolean, left: string[]): string {
+  const { added } = report;
+  const count = added.length === 1 ? "1 wallet restored" : `${added.length} wallets restored`;
+  const where = elsewhere ? ` on ${NETWORK_LABEL[added[0].network]}` : "";
+  const settings = added.length > 0 ? "settings applied" : "Settings applied";
+  const parts = [
+    added.length > 0 ? `${count}${where}` : "",
+    report.settings_applied ? settings : "",
+    caughtUpWords(report.caught_up ?? []),
+    leftOutWords(left),
+  ];
+  return parts.filter(Boolean).join(" · ") || "Nothing to restore";
+}
+
+/** Whether a restore moves a wallet this vault watches already, which
+    it does whichever wallets are chosen. */
+function movesUp(wallet: BackupWalletPreview): boolean {
+  return wallet.already_watched && (wallet.last_receive_index ?? null) !== null;
+}
+
+/** What the restore button does, or null when no restore can do a thing
+    here, whatever is ticked. It is `ready` when pressing it changes
+    something. */
+function restoreAction(
+  preview: BackupPreview,
+  chosen: number,
+  applySettings: boolean,
+): { label: string; ready: boolean } | null {
+  if (chosen > 0) {
+    return { label: chosen === 1 ? "Restore 1 wallet" : `Restore ${chosen} wallets`, ready: true };
+  }
+  if (preview.wallets.some(movesUp)) {
+    return { label: "Update receive addresses", ready: true };
+  }
+  if (applySettings) return { label: "Apply node settings", ready: true };
+  if (preview.wallets.every(outOfReach)) return null;
+  return { label: "Restore 0 wallets", ready: false };
+}
+
+/** Said above a list with no wallet left to add: what a restore still
+    does, or that it has nothing to do. */
+function nothingToAddWords(preview: BackupPreview): string | null {
+  const { wallets } = preview;
+  if (wallets.length === 0 || !wallets.every(outOfReach)) return null;
+  if (wallets.some(movesUp)) {
+    return "No wallet to add. This only updates the receive addresses of wallets you already watch, as listed below.";
+  }
+  if (wallets.some((wallet) => wallet.already_watched)) {
+    return "Nothing to restore. The wallets Gerfaut can watch are already here and up to date.";
+  }
+  return "Gerfaut cannot watch any wallet in this backup.";
 }
 
 /** Where a restore leaves the receive addresses of a wallet, when it
     moves them: the addresses the backup's device handed out, never
-    offered as new again. A wallet watched already moves up with any
-    restore, chosen or not, so nothing is said while none is under way:
-    `restoring` is whether a wallet is chosen at all. */
-function receiveWords(wallet: BackupWalletPreview, restoring: boolean): string | null {
+    offered as new again. */
+function receiveWords(wallet: BackupWalletPreview): string | null {
   const last = wallet.last_receive_index ?? null;
-  if (last === null || !restoring) return null;
+  if (last === null) return null;
   return wallet.already_watched
     ? `Restoring moves its receive addresses up to index ${last}.`
     : `Its receive addresses go on after index ${last}.`;
@@ -571,7 +624,7 @@ export function BackupRestoreModal({
   };
 
   const restore = async () => {
-    if (source === null || chosen.size === 0) return;
+    if (source === null) return;
     try {
       const { report, network, elsewhere } = await importBackup.mutateAsync({
         source,
@@ -581,12 +634,7 @@ export function BackupRestoreModal({
           apply_settings: applySettings,
         },
       });
-      const count =
-        report.added.length === 1 ? "1 wallet restored" : `${report.added.length} wallets restored`;
-      const where = elsewhere ? ` on ${NETWORK_LABEL[report.added[0].network]}` : "";
-      const settings = report.settings_applied ? " · settings applied" : "";
-      const movedUp = caughtUpWords(report.caught_up ?? []);
-      showToast(`${count}${where}${settings}${movedUp}${leftOutWords(leftOut(preview, report))}`);
+      showToast(restoredWords(report, elsewhere, leftOut(preview, report)));
       // The restored wallets get their first sync wherever they are.
       syncAll(elsewhere ? report.added[0].network : network);
       close();
@@ -594,6 +642,9 @@ export function BackupRestoreModal({
       setProblem(restoreMessage(error));
     }
   };
+
+  const action = preview && restoreAction(preview, chosen.size, applySettings);
+  const nothingToAdd = preview && nothingToAddWords(preview);
 
   return (
     <Modal
@@ -680,6 +731,7 @@ export function BackupRestoreModal({
             Backup from {formatTimestamp(preview.created_at)} ·{" "}
             {preview.wallets.length === 1 ? "1 wallet" : `${preview.wallets.length} wallets`}
           </p>
+          {nothingToAdd && <p className="font-ui text-sm text-text">{nothingToAdd}</p>}
           <ul className="flex flex-col gap-2">
             {preview.wallets.map((wallet) => (
               <li key={wallet.index}>
@@ -729,9 +781,9 @@ export function BackupRestoreModal({
                         {wallet.refused}
                       </span>
                     )}
-                    {receiveWords(wallet, chosen.size > 0) && (
+                    {receiveWords(wallet) && (
                       <span className="tabular font-ui text-xs text-muted">
-                        {receiveWords(wallet, chosen.size > 0)}
+                        {receiveWords(wallet)}
                       </span>
                     )}
                   </span>
@@ -767,17 +819,19 @@ export function BackupRestoreModal({
           )}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={close}>
-              Cancel
+              {action ? "Cancel" : "Close"}
             </Button>
-            <Button
-              variant="primary"
-              disabled={chosen.size === 0}
-              busy={importBackup.isPending}
-              busyLabel="Restoring…"
-              onClick={() => void restore()}
-            >
-              {chosen.size === 1 ? "Restore 1 wallet" : `Restore ${chosen.size} wallets`}
-            </Button>
+            {action && (
+              <Button
+                variant="primary"
+                disabled={!action.ready}
+                busy={importBackup.isPending}
+                busyLabel="Restoring…"
+                onClick={() => void restore()}
+              >
+                {action.label}
+              </Button>
+            )}
           </div>
         </div>
       )}
