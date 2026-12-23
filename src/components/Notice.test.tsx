@@ -69,7 +69,12 @@ describe("Notice", () => {
         Funds left this wallet.
       </Notice>,
     );
-    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+    const action = screen.getByRole("button", { name: "Acknowledge" });
+    // One line of text and its button share their middle; the icon keeps
+    // to the first line inside the text's own block.
+    const panel = action.closest(".rounded-md") as HTMLElement;
+    expect(panel).toHaveClass("items-center");
+    expect(panel.firstElementChild).toHaveClass("items-start");
   });
 
   it("announces itself only when asked to", () => {

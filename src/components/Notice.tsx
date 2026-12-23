@@ -21,8 +21,8 @@ type Tone = "alert" | "info" | "neutral";
  *    that only applies on the next sync. Nothing is at risk; something
  *    is simply good to know before going on.
  *
- *  - `neutral` (grey) — a note the person silenced, still there for the
- *    way back.
+ *  - `neutral` (grey) — a note that asks for nothing: one the person
+ *    silenced, still there for the way back, or a fact about the past.
  *
  *  Neither, when the text changes no decision: that is a hint under the
  *  field, and it needs no panel at all.
@@ -58,6 +58,17 @@ export function Notice({
 }) {
   const alert = tone === "alert";
   const Glyph = icon ?? (alert ? AlertTriangle : Info);
+  // The icon rides the first line, not the middle of the block: a box
+  // exactly one line tall centres it there, and it keeps holding once
+  // the text wraps. No corrective padding.
+  const words = (
+    <>
+      <span className="flex h-5 shrink-0 items-center">
+        <Glyph size={16} strokeWidth={1.75} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1 font-ui text-sm leading-5">{children}</div>
+    </>
+  );
   return (
     <div
       role={role}
@@ -66,21 +77,25 @@ export function Notice({
         // In dark the tinted surfaces collapse onto the card ramp, so
         // the same tokens give coloured text on the surface with no
         // tint, as the system asks.
-        "flex items-start gap-2.5 rounded-md border p-3",
+        "flex gap-2.5 rounded-md border p-3",
+        // Beside a control, the words centre on it as one block: held
+        // to the top, a single line sat above the button it goes with.
+        action ? "items-center" : "items-start",
         tone === "alert" && "border-alert/25 bg-alert-surface text-alert",
         tone === "info" && "border-pending/25 bg-pending-surface text-pending",
-        tone === "neutral" && "border-border bg-sunken text-muted",
+        // A button keeps Givre in dark: on a Givre panel it would vanish.
+        tone === "neutral" && "border-border bg-sunken text-muted dark:bg-surface",
         className,
       )}
     >
-      {/* The icon rides the first line, not the middle of the block: a
-          box exactly one line tall centres it there, and it keeps
-          holding once the text wraps. No corrective padding. */}
-      <span className="flex h-5 shrink-0 items-center">
-        <Glyph size={16} strokeWidth={1.75} aria-hidden />
-      </span>
-      <div className="min-w-0 flex-1 font-ui text-sm leading-5">{children}</div>
-      {action && <div className="shrink-0 self-center">{action}</div>}
+      {action ? (
+        <>
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">{words}</div>
+          <div className="shrink-0">{action}</div>
+        </>
+      ) : (
+        words
+      )}
     </div>
   );
 }
