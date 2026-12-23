@@ -8,21 +8,19 @@ import {
   Coins,
   EqualNot,
   ExternalLink,
-  FileUp,
   Flame,
   Hourglass,
   Percent,
   PenOff,
   Radio,
   RefreshCw,
-  ScanLine,
   Trash2,
   Undo2,
   Unlink,
   Wallet as WalletIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { clsx } from "clsx";
 import { AddressChip } from "../components/AddressChip";
@@ -34,6 +32,8 @@ import { Modal } from "../components/Modal";
 import { Pill } from "../components/StatusPill";
 import { Notice } from "../components/Notice";
 import { PageHeader } from "../components/PageHeader";
+import { PasteField } from "../components/PasteField";
+import { Register } from "../components/Strip";
 import { ScanQrModal } from "../components/ScanQrModal";
 import { BRANCH_ROLES, TxDiagram } from "../components/TxDiagram";
 import type { BranchRole, TxBranch } from "../components/TxDiagram";
@@ -383,32 +383,38 @@ function InputCard({
   busy: boolean;
   error: InputRefusal | null;
 }) {
-  const fileHintId = useId();
   return (
-    <div className="rounded-lg border border-border bg-surface p-6">
-      <label
-        htmlFor="broadcast-input"
-        className="mb-1.5 block font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted"
-      >
-        Signed transaction
-      </label>
-      <textarea
-        id="broadcast-input"
-        value={raw}
-        onChange={(event) => onChange(event.target.value)}
-        spellCheck={false}
-        autoComplete="off"
-        rows={7}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? "broadcast-input-error" : "broadcast-input-hint"}
-        placeholder="Paste a PSBT (base64 or hex) or a raw transaction (hex)…"
-        className="field-focus selectable w-full resize-y rounded-sm border border-transparent bg-sunken p-3 font-data text-[13px] leading-relaxed text-text"
-      />
+    <PasteField
+      id="broadcast-input"
+      label="Signed transaction"
+      value={raw}
+      onChange={onChange}
+      rows={7}
+      resizable
+      placeholder="Paste a PSBT (base64 or hex) or a raw transaction (hex)…"
+      invalid={error !== null}
+      describedBy={error ? "broadcast-input-error" : "broadcast-input-hint"}
+      fileHint={TRANSACTION_FILE_HINT}
+      onImport={onImport}
+      onScan={onScan}
+      action={
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={raw.trim().length === 0}
+          busy={busy}
+          busyLabel="Reading…"
+          onClick={onDecode}
+        >
+          Preview
+        </Button>
+      }
+    >
       {/* One slot under the field, for the hint or for what went wrong
           in its place: both sit in the same cell, the hint kept, hidden,
           while the error shows, and the cell holds room for the error's
           two lines. Neither one coming nor one going moves Preview. */}
-      <div className="mt-2 grid min-h-10">
+      <div className="grid min-h-10">
         <p
           id="broadcast-input-hint"
           className={clsx(
@@ -428,36 +434,7 @@ function InputCard({
           </InputError>
         )}
       </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            onClick={onImport}
-            icon={FileUp}
-            aria-describedby={fileHintId}
-          >
-            Import a file
-          </Button>
-          <Button variant="secondary" onClick={onScan} icon={ScanLine}>
-            Scan a QR code
-          </Button>
-        </div>
-        <Button
-          variant="primary"
-          disabled={raw.trim().length === 0}
-          busy={busy}
-          busyLabel="Reading…"
-          onClick={onDecode}
-        >
-          Preview
-        </Button>
-      </div>
-      {/* Said before the picker opens, in sight: a tooltip would wait
-          for a hover a keyboard never makes. */}
-      <p id={fileHintId} className="mt-2 font-ui text-xs text-muted">
-        {TRANSACTION_FILE_HINT}
-      </p>
-    </div>
+    </PasteField>
   );
 }
 
@@ -662,7 +639,7 @@ function PreviewCard({ preview, network }: { preview: TxPreview; network: Networ
         </section>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         <IoList title="Inputs" ios={preview.inputs} claimed={claimed} listed={listed} />
         <IoList title="Outputs" ios={preview.outputs} />
       </div>
@@ -732,87 +709,89 @@ function IoList({
   const sum = sumSats(ios.map((io) => io.value_sats));
   const total = useAmountText(sum);
   return (
-    <section aria-label={title} className="min-w-0">
-      <h2 className="mb-2 font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
-        {title} ({ios.length}) <span className="tabular">· {total}</span>
-        {claimed && sum !== null && (
-          <>
-            {" · "}
-            <Claimed listed={listed} />
-          </>
-        )}
-      </h2>
-      <ul className="flex flex-col gap-1.5">
-        {ios.map((io, index) => {
-          const mine = io.wallet !== null;
-          const input = "signed" in io ? io : null;
-          const output = "op_return" in io ? io : null;
-          // The diagram's glyph for the same row: an output to someone
-          // else points away, one back to the wallet points in.
-          const role = BRANCH_ROLES[input ? inputRole(input) : outputRole(output!)];
-          return (
-            <li
-              key={index}
+    <Register
+      label={title}
+      title={
+        <>
+          {title} ({ios.length}) <span className="tabular">· {total}</span>
+          {claimed && sum !== null && (
+            <>
+              {" · "}
+              <Claimed listed={listed} />
+            </>
+          )}
+        </>
+      }
+    >
+      {ios.map((io, index) => {
+        const mine = io.wallet !== null;
+        const input = "signed" in io ? io : null;
+        const output = "op_return" in io ? io : null;
+        // The diagram's glyph for the same row: an output to someone
+        // else points away, one back to the wallet points in.
+        const role = BRANCH_ROLES[input ? inputRole(input) : outputRole(output!)];
+        return (
+          <li
+            key={index}
+            className={clsx(
+              "flex items-center gap-3 px-4 py-2.5",
+              mine && "bg-primary/[0.06]",
+              input && !input.signed && "shadow-[inset_2px_0_0_var(--color-alert)]",
+            )}
+          >
+            <span
+              aria-hidden
               className={clsx(
-                "flex items-center gap-3 rounded-md border px-3 py-2.5",
-                mine ? "border-primary/40 bg-primary/[0.04]" : "border-border bg-surface",
-                input && !input.signed && "border-alert/40",
+                "inline-flex size-7 shrink-0 items-center justify-center rounded-md",
+                output?.op_return
+                  ? "bg-pending-surface text-pending dark:bg-pending/10"
+                  : mine
+                    ? "bg-primary/10 text-primary"
+                    : "bg-sunken text-muted",
               )}
             >
-              <span
-                aria-hidden
-                className={clsx(
-                  "inline-flex size-7 shrink-0 items-center justify-center rounded-md",
-                  output?.op_return
-                    ? "bg-pending-surface text-pending dark:bg-pending/10"
-                    : mine
-                      ? "bg-primary/10 text-primary"
-                      : "bg-sunken text-muted",
-                )}
-              >
-                {role.icon}
-              </span>
-              <span className="sr-only">{role.title}:</span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {output?.op_return ? (
-                  <>
-                    <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
-                    <span
-                      className="selectable truncate font-data text-[11px] text-muted"
-                      title={output.op_return.text ?? output.op_return.hex}
-                    >
-                      {opReturnPreview(output.op_return)}
-                    </span>
-                  </>
-                ) : io.address ? (
-                  <AddressChip value={io.address} head={14} tail={8} />
-                ) : input ? (
-                  <span className="font-data text-[12px] text-muted">
-                    {input.txid.slice(0, 10)}…{input.txid.slice(-6)}:{input.vout}
+              {role.icon}
+            </span>
+            <span className="sr-only">{role.title}:</span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              {output?.op_return ? (
+                <>
+                  <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
+                  <span
+                    className="selectable truncate font-data text-[11px] text-muted"
+                    title={output.op_return.text ?? output.op_return.hex}
+                  >
+                    {opReturnPreview(output.op_return)}
                   </span>
-                ) : (
-                  <span className="font-ui text-[13px] text-muted">Script output</span>
-                )}
-                <span className="flex flex-wrap items-center gap-1.5">
-                  {io.wallet && (
-                    <span className="font-ui text-[11px] font-medium text-primary">
-                      {io.wallet.name}
-                      {output?.change ? " · change" : ""}
-                    </span>
-                  )}
-                  {input && !input.signed && (
-                    <span className="font-ui text-[11px] font-medium text-alert">unsigned</span>
-                  )}
+                </>
+              ) : io.address ? (
+                <AddressChip value={io.address} head={14} tail={8} />
+              ) : input ? (
+                <span className="font-data text-[12px] text-muted">
+                  {input.txid.slice(0, 10)}…{input.txid.slice(-6)}:{input.vout}
                 </span>
+              ) : (
+                <span className="font-ui text-[13px] text-muted">Script output</span>
+              )}
+              <span className="flex flex-wrap items-center gap-1.5">
+                {io.wallet && (
+                  <span className="font-ui text-[11px] font-medium text-primary">
+                    {io.wallet.name}
+                    {output?.change ? " · change" : ""}
+                  </span>
+                )}
+                {input && !input.signed && (
+                  <span className="font-ui text-[11px] font-medium text-alert">unsigned</span>
+                )}
               </span>
-              <span className="shrink-0 text-right">
-                <UnitAmount sats={io.value_sats} />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+            </span>
+            <span className="shrink-0 text-right">
+              <UnitAmount sats={io.value_sats} />
+            </span>
+          </li>
+        );
+      })}
+    </Register>
   );
 }
 

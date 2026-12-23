@@ -374,9 +374,8 @@ export function BackupExportModal({
       open={isOpen}
       onClose={close}
       title="Export a backup"
-      width={520}
+      width={560}
       z={60}
-      centered
     >
       {bundle === null ? (
         <div className="flex flex-col gap-4">
@@ -664,7 +663,6 @@ export function BackupRestoreModal({
       title="Restore a backup"
       width={560}
       z={60}
-      centered
     >
       {preview === null ? (
         <div className="flex flex-col gap-4">
