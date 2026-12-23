@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - "Report a problem" in Settings › About now opens gerfaut-wallet.com/issues/desktop, which leads to the issues of this repository.
 - Picking something that is not a file as a backup, such as a pipe or a device, now says so. It used to be called a file far too large.
 - The built-in Tor is arti 0.49, which brings SQLite 3.54.
+- Through Tor, live watch, syncs, broadcasts, the price and the update check each use a circuit of their own, and every broadcast takes a new one. Before, the price and the update check could leave Tor by the same relay, which then saw both. All your wallets still sync over the same circuit. With your own Tor, this works as long as it separates connections by SOCKS username and password, which Tor does by default.
 - When one wallet cannot be read, "All wallets" still shows the total of the others and counts that one among the wallets not synced yet.
 
 ### Fixed
