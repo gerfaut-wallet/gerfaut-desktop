@@ -17,6 +17,7 @@ import { renderSVG } from "uqr";
 import { AddressChip } from "../components/AddressChip";
 import { StackedAmount } from "../components/Amount";
 import { Button } from "../components/Button";
+import { GroupedAddress } from "../components/GroupedAddress";
 import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
 import { PageHeader } from "../components/PageHeader";
@@ -274,8 +275,8 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                           ? `Next unused address · index ${entry.index}`
                           : `Unused address · index ${entry.index}`}
                     </p>
-                    <p className="selectable break-all rounded-sm bg-sunken p-3.5 font-data text-[15px] leading-relaxed text-text">
-                      {entry.address}
+                    <p className="selectable text-balance rounded-sm bg-sunken p-3.5 font-data text-[15px] leading-relaxed text-text">
+                      <GroupedAddress address={entry.address} />
                     </p>
                     {entry.derivation && (
                       <p className="mt-1.5 flex items-baseline gap-2 px-0.5">
@@ -388,13 +389,15 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                 <div
                   role="img"
                   aria-label="Address QR code"
-                  className="w-[360px] max-w-full rounded-lg border border-border bg-white p-5 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                  // Four modules of white or more around the code of any
+                  // address: what a scanner needs to find its edges.
+                  className="w-[360px] max-w-full rounded-lg border border-border bg-white p-12 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
                   dangerouslySetInnerHTML={{
                     __html: renderSVG(entry.address, { border: 0, blackColor: "#0d1317" }),
                   }}
                 />
-                <p className="selectable break-all text-center font-data text-[13px] text-text">
-                  {entry.address}
+                <p className="selectable text-center font-data text-[13px] text-text">
+                  <GroupedAddress address={entry.address} />
                 </p>
               </div>
             </Modal>
@@ -496,7 +499,7 @@ function ReusedNote({
           ? "1 address was used for more than one payment."
           : `${groupThousands(String(count))} addresses were used for more than one payment.`}
       </span>
-      <span className="mt-0.5 block text-pretty">
+      <span className="mt-0.5 block text-pretty text-xs">
         Anyone who knows such an address can link its payments together. Your bitcoin is not at
         risk, and anyone can pay an old address without asking you. Give a new address each time
         to keep the next payments apart.
@@ -569,7 +572,7 @@ function AddressCard({
               leave, and its chip cuts itself to that room. */}
           <table className="w-full table-fixed border-separate border-spacing-0">
             <thead>
-              <tr className="text-left [&>th]:border-b [&>th]:border-border [&>th]:bg-surface">
+              <tr className="text-left [&>th]:border-y [&>th]:border-border/60 [&>th]:bg-strip">
                 <Th className="w-16">Index</Th>
                 <Th>Address</Th>
                 <Th className="w-24">Status</Th>
@@ -581,7 +584,7 @@ function AddressCard({
                 <tr
                   key={row.index}
                   className={clsx(
-                    "transition-colors hover:bg-sunken/60 [&>td]:border-b [&>td]:border-border",
+                    "transition-colors hover:bg-sunken/60 [&>td]:border-b [&>td]:border-border/60",
                     // The last row's rule parts it from the control under
                     // it; with none, the card's own edge is enough.
                     listed.length <= FOLDED_ROWS && "last:[&>td]:border-b-0",
