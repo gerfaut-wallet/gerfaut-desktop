@@ -17,7 +17,7 @@ type Sort = { key: SortKey; dir: "ascending" | "descending" } | null;
 /** 39px and the 1px hairline: a header of 40px, the floor of a desktop
     target, since Amount and Age are buttons that sort the table. */
 const TH = clsx(
-  "h-[39px] border-b border-border bg-surface px-3 py-0 text-left align-middle",
+  "h-[39px] border-b border-border bg-strip px-3 py-0 text-left align-middle",
   HEADER_CELL,
 );
 
@@ -201,7 +201,7 @@ function UtxoRow({
   const { masked, unit } = useUi();
   const fiat = useFiatValue(utxo.value_sats);
   return (
-    <tr className="group/row h-10 transition-colors hover:bg-sunken/60 [&>td]:h-10 [&>td]:py-0 [&>td]:shadow-[inset_0_-1px_0_var(--color-border)] last:[&>td]:shadow-none">
+    <tr className="group/row h-10 transition-colors hover:bg-sunken/60 [&>td]:h-10 [&>td]:py-0 [&>td]:shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--color-border)_60%,transparent)] last:[&>td]:shadow-none">
       <td className="px-3">
         <StateCell status={utxo.status} confirmations={utxo.confirmations} />
       </td>

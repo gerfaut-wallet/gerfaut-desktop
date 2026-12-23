@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useSwap } from "../lib/motion";
 import { Button } from "../components/Button";
+import { FirstSyncState } from "../components/EmptyState";
 import { LoadFailure } from "../components/LoadFailure";
 import { HeaderBalance, PageHeader } from "../components/PageHeader";
 import { SyncIndicator } from "../components/SyncIndicator";
@@ -50,8 +51,7 @@ export function TransactionsView({ walletId }: { walletId: string }) {
           not a white box down to the bottom of the window. */}
       <div className="min-h-0 overflow-y-auto rounded-lg border border-border bg-surface">
         {firstSync && txs.length === 0 ? (
-          // Not the empty list: it says the wallet has no history.
-          <p className="px-3 py-4 font-ui text-sm text-muted">Syncing…</p>
+          <FirstSyncState />
         ) : (
           <TxList txs={txs} />
         )}

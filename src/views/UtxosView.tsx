@@ -1,5 +1,6 @@
 import { SyncIndicator } from "../components/SyncIndicator";
 import { useSwap } from "../lib/motion";
+import { FirstSyncState } from "../components/EmptyState";
 import { LoadFailure } from "../components/LoadFailure";
 import { HeaderBalance, PageHeader } from "../components/PageHeader";
 import { useSnapshot, useUtxos, useWalletPolicy } from "../state/queries";
@@ -69,8 +70,7 @@ export function UtxosView({ walletId }: { walletId: string }) {
             />
           </div>
         ) : firstSync && utxos.data.length === 0 ? (
-          // Not the empty table either, before the first answer.
-          <p className="px-3 py-4 font-ui text-sm text-muted">Syncing…</p>
+          <FirstSyncState />
         ) : (
           <UtxoTable
             utxos={utxos.data ?? []}
