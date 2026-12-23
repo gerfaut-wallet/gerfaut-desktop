@@ -6,7 +6,10 @@ import { LoadFailure } from "../components/LoadFailure";
 import { PageHeader } from "../components/PageHeader";
 import type { ExportDirection, ExportOptions, TxSummary } from "../lib/ipc";
 import { Notice } from "../components/Notice";
+import { RangeScale } from "../components/Graduation";
+import { CardFoot } from "../components/Strip";
 import { errorMessage } from "../lib/ipc";
+import { spreadOf } from "../lib/ledger";
 import { useExportCsv, useSnapshot } from "../state/queries";
 import { useUi } from "../state/store";
 import { Segmented, SettingRow, Toggle } from "./settings/primitives";
@@ -34,6 +37,11 @@ export function dayBound(value: string, end: boolean): number | null {
   if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   const start = date.getTime() / 1000;
   return end ? start + 86_399 : start;
+}
+
+/** The day of a moment as the fields take it, and in UTC as they do. */
+function utcDay(seconds: number): string {
+  return new Date(seconds * 1000).toISOString().slice(0, 10);
 }
 
 /** What is wrong with the range as typed, or null. */
@@ -95,6 +103,12 @@ export function ExportView({ walletId }: { walletId: string }) {
     include_pending: includePending,
   };
   const selected = txs.filter((tx) => matchesExport(tx, options)).length;
+  const spread = spreadOf(txs, (tx) => matchesExport(tx, options));
+  // Chosen, and nowhere on the ruler.
+  const undated = txs.filter(
+    (tx) => tx.status.state === "pending" && matchesExport(tx, options),
+  ).length;
+  const bounded = options.from !== null || options.to !== null;
   // A day the bounds cannot read is said, and nothing is exported: a
   // bound dropped in silence would write a file of the whole history.
   const problem = rangeProblem(fromDay, toDay);
@@ -163,43 +177,68 @@ export function ExportView({ walletId }: { walletId: string }) {
             hint="Pending transactions have no date yet: they only export without date bounds."
           >
             <Toggle
-              checked={includePending}
+              checked={includePending && !bounded}
               onChange={setIncludePending}
+              disabled={bounded}
               label="Include pending transactions"
             />
           </SettingRow>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
-          <div>
-            <p className="tabular font-ui text-sm text-text">
-              {selected} of {txs.length} transaction{txs.length === 1 ? "" : "s"} selected
-            </p>
-            {truncated && (
-              <p className="mt-0.5 font-ui text-xs text-pending">
-                Only the loaded transactions export. Load older ones on the
-                Transactions page first for a complete file.
-              </p>
-            )}
+        <CardFoot>
+          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+            <div className="min-w-60 flex-1">
+              <div className="tabular flex flex-wrap justify-between gap-x-4 font-ui text-sm text-text">
+                <p>
+                  {selected} of {txs.length} transaction{txs.length === 1 ? "" : "s"} selected
+                </p>
+                {spread && undated > 0 && (
+                  <p className="text-xs leading-5 text-muted">{undated} pending, no date yet</p>
+                )}
+              </div>
+              {/* What the choices above keep of the history, end to end. */}
+              {spread && (
+                <div className="mb-1 mt-3">
+                  <RangeScale spread={spread} from={options.from} to={options.to} />
+                  {/* On the line of the names the ruler writes. */}
+                  <p className="tabular -mt-4 flex justify-between text-xs text-muted">
+                    <span>
+                      <span className="sr-only">First loaded transaction: </span>
+                      {utcDay(spread.start)}
+                    </span>
+                    <span>
+                      <span className="sr-only">Last: </span>
+                      {utcDay(spread.end)}
+                    </span>
+                  </p>
+                </div>
+              )}
+              {truncated && (
+                <p className="mt-0.5 font-ui text-xs text-pending">
+                  Only the loaded transactions export. Load older ones on the
+                  Transactions page first for a complete file.
+                </p>
+              )}
+            </div>
+            <Button
+              variant="primary"
+              icon={FileDown}
+              onClick={run}
+              disabled={selected === 0 || problem !== null}
+              busy={exportCsv.isPending}
+              busyLabel="Exporting…"
+            >
+              Export CSV…
+            </Button>
           </div>
-          <Button
-            variant="primary"
-            icon={FileDown}
-            onClick={run}
-            disabled={selected === 0 || problem !== null}
-            busy={exportCsv.isPending}
-            busyLabel="Exporting…"
-          >
-            Export CSV…
-          </Button>
-        </div>
-        {/* Under the button that sent it, until the next try: a toast
-            would be gone before it is read. */}
-        {exportCsv.isError && (
-          <Notice tone="info" role="alert" className="mt-4">
-            The file was not written: {errorMessage(exportCsv.error)}
-          </Notice>
-        )}
+          {/* Under the button that sent it, until the next try: a toast
+              would be gone before it is read. */}
+          {exportCsv.isError && (
+            <Notice tone="info" role="alert" className="mb-1 mt-3">
+              The file was not written: {errorMessage(exportCsv.error)}
+            </Notice>
+          )}
+        </CardFoot>
       </div>
     </div>
   );
