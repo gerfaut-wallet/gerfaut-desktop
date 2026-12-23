@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Before a restore, the preview says up to which index each wallet's receive addresses will count as handed out, including a wallet you already watch that the restore moves forward. The message at the end names it too, such as "Travel moved up to index 9". A restore already moved those wallets, without saying so.
 - In the preview of a backup's node settings, a server is marked "without Tor" when its network goes through Tor today and would stop, and "own node" when the backup marks it as yours. A line under the list says what each one changes.
 - In Settings › Network, choosing a public server by name while "Through Tor" is on says "This server is reached without Tor. Only Automatic goes through it."
+- Gerfaut marks an address "Reused" once at least two transactions have paid it, change addresses included. The mark shows on the Receive page, in the UTXOs table, and next to your own addresses in a transaction. The Receive page says how many there are and what it changes: anyone who knows such an address can link its payments together, and your bitcoin is not at risk. "Show them" lists only those. A payment still in the mempool counts, and one that was replaced does not. A wallet with a single address has no mark, only a line with the number of transactions that paid it. Everything is worked out on your device, without any new request to a server.
 
 ### Changed
 
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Over Electrum, a watched address that showed a spend as a payment received for its change, read that way by an earlier version, is corrected at the next sync.
 - On a very active watched address, an older transaction you had loaded could leave the list at the next sync. It stays now. The balance was right all along.
+- On a wallet that watches a single address, the list of transactions could skip some of them, without "Load older transactions" to bring them back, when more than a thousand had been confirmed since the last sync. The list now stops where the sync did, and "Load older transactions" reads the rest. A wallet that already has such a gap shows its whole history again once you remove it and add it back.
 
 ### Security
 
