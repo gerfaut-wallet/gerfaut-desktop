@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./components/Button";
 import { CreditLayer, CreditSlot } from "./components/PriceCredit";
@@ -13,6 +14,7 @@ import { useSyncEvents, useSyncingAny } from "./state/walletSync";
 import { useAutoLock } from "./state/autoLock";
 import { isLockedError, lockedSettings, useLock, useLockShortcut } from "./state/lock";
 import { useUpdateCheck } from "./state/update";
+import { FirstLaunch } from "./views/FirstLaunch";
 import { LockScreen } from "./views/LockScreen";
 import { WelcomeTour } from "./views/WelcomeTour";
 import type { Settings } from "./lib/ipc";
@@ -272,6 +274,16 @@ export default function App() {
   const activeWallet =
     walletList.find((wallet) => wallet.id === activeWalletId) ?? walletList[0] ?? null;
 
+  const addWallet = (
+    <Button
+      variant="primary"
+      icon={Plus}
+      onClick={() => useUi.getState().setAddWalletOpen(true)}
+    >
+      Add a wallet
+    </Button>
+  );
+
   return (
     // The shell: everything floats on the invariant dark base — the
     // sidebar sits straight on it, the canvas is a rounded sheet. The
@@ -314,19 +326,17 @@ export default function App() {
                 {view === "settings" ? (
                   <SettingsView settings={settings.data} wallets={walletList} />
                 ) : walletList.length === 0 ? (
-                  <EmptyState
-                    lockup={everyWallet.data?.length === 0}
-                    title="No wallets watched yet"
-                    hint="Add a descriptor, an extended public key, or an address. Gerfaut watches it and never touches a private key."
-                    action={
-                      <Button
-                        variant="primary"
-                        onClick={() => useUi.getState().setAddWalletOpen(true)}
-                      >
-                        Add a wallet
-                      </Button>
-                    }
-                  />
+                  // Two reads tell an empty vault from an empty network:
+                  // neither screen shows before the second has answered.
+                  everyWallet.isPending ? null : everyWallet.data?.length === 0 ? (
+                    <FirstLaunch action={addWallet} />
+                  ) : (
+                    <EmptyState
+                      title="No wallets watched yet"
+                      hint="Add a descriptor, an extended public key, or an address. Gerfaut watches it and never touches a private key."
+                      action={addWallet}
+                    />
+                  )
                 ) : activeWallet ? (
                   <>
                     {view === "home" && <HomeView walletId={activeWallet.id} />}
