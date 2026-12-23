@@ -37,6 +37,9 @@ export const keys = {
   wallets: (network?: Network) => ["wallets", network ?? "all"] as const,
   /** Under the wallets of the network: read again whenever they are. */
   totalBalance: (network: Network) => ["wallets", network, "total"] as const,
+  /** The two of the timelocks, under the wallets for the same reason. */
+  timelockAlerts: (network: Network | "none") => ["wallets", network, "timelock-alerts"] as const,
+  walletsWithTimelocks: (network: Network) => ["wallets", network, "with-timelocks"] as const,
   snapshot: (id: string) => ["snapshot", id] as const,
   utxos: (id: string) => ["utxos", id] as const,
   policy: (id: string) => ["policy", id] as const,
@@ -105,6 +108,8 @@ export function useWallets(network?: Network, enabled = true) {
   return useQuery({
     queryKey: keys.wallets(network),
     queryFn: () => ipc.listWallets(network),
+    // The vault's, read offline too: a setting just changed shows.
+    networkMode: "always",
     enabled,
   });
 }
@@ -157,6 +162,7 @@ export function useWalletPolicy(id: string | null) {
   return useQuery({
     queryKey: keys.policy(id ?? "none"),
     queryFn: () => ipc.walletPolicy(id!),
+    networkMode: "always",
     enabled: id !== null,
   });
 }

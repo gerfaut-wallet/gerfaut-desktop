@@ -24,15 +24,18 @@ import type { ReactNode } from "react";
 import { DropLine, useDragReorder } from "../components/DragReorder";
 import { FullNameTooltip } from "../components/FullNameTooltip";
 import { SyncGlyph } from "../components/SyncIndicator";
+import { TimelockGlyph, TimelockMark } from "../components/TimelockBadge";
 import { MASKED, NETWORK_LABEL, UNKNOWN, formatAmount, relativeTime } from "../lib/format";
-import type { Network, SyncStamp, WalletMeta } from "../lib/ipc";
+import type { Network, SyncStamp, TimelockAlert, WalletMeta } from "../lib/ipc";
 import { freshnessOf, isFirstSync, leastFresh } from "../lib/syncState";
 import type { Freshness } from "../lib/syncState";
+import { alertWords } from "../lib/timelocks";
 import { walletGlyph } from "../lib/walletIcons";
 import { useNow } from "../state/clock";
 import type { CanvasView } from "../state/store";
 import { useUi } from "../state/store";
-import { useWalletOrder } from "../state/walletOrder";
+import { useTimelockAlerts } from "../state/timelocks";
+import { raisedFirst, useWalletOrder } from "../state/walletOrder";
 import { useWalletSyncOf } from "../state/walletSync";
 import { useExit } from "../lib/motion";
 import { SpinIcon } from "../components/SpinIcon";
@@ -156,6 +159,7 @@ export function Sidebar({
       <WalletSwitcher
         wallets={wallets}
         activeWalletId={activeWalletId}
+        network={network}
         collapsed={collapsed}
       />
 
@@ -390,16 +394,36 @@ function NavItem({
   );
 }
 
+/** Said of the closed selector when the marked wallet is not the one on
+    screen: the way to it is the list. */
+const ANOTHER_ALERT = "Another wallet has a timelock alert";
+
+/** The second line of a wallet: its balance, and the mark of a near
+    timelock at its right. The balance is never cut for the mark, which
+    goes under it when the line is too short for both. */
+function BalanceLine({ balance, alert }: { balance: string; alert?: TimelockAlert }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+      <span className="tabular truncate text-[11px] text-muted">{balance}</span>
+      {alert && <TimelockMark alert={alert} />}
+    </span>
+  );
+}
+
 /** The wallet selector at the top of the sidebar: each wallet under
     its own icon; the dropdown switches the whole app to another wallet,
-    and its rows can be dragged into the order the vault then keeps. */
+    and its rows can be dragged into the order the vault then keeps. A
+    wallet whose timelock comes near is marked, and shown first, when the
+    settings ask for it. */
 function WalletSwitcher({
   wallets,
   activeWalletId,
+  network,
   collapsed,
 }: {
   wallets: WalletMeta[];
   activeWalletId: string | null;
+  network: Network;
   collapsed: boolean;
 }) {
   const { openWallet, setAddWalletOpen, masked, unit } = useUi();
@@ -423,8 +447,25 @@ function WalletSwitcher({
   const ActiveGlyph = walletGlyph(active?.icon ?? "wallet");
   // Moved from here or from the settings, the new order shows at once.
   const { shown, reorder } = useWalletOrder(wallets);
-  const drag = useDragReorder(shown, reorder);
-  const movable = shown.length > 1;
+  const alerts = useTimelockAlerts(network);
+  const { raised, rest } = raisedFirst(shown, alerts);
+  // Only the wallets in their own place move, among themselves: the drag
+  // counts those rows alone, and the vault is told those alone.
+  const drag = useDragReorder(rest, (wallet) => wallet.id, reorder);
+  const movable = rest.length > 1;
+  const marks = alerts.filter((alert) => alert.badge);
+  const markOf = (id: string) => marks.find((alert) => alert.wallet_id === id);
+  const activeMark = active ? markOf(active.id) : undefined;
+  /** The most pressing one that is not the wallet on screen. */
+  const otherMark = marks.find(
+    (alert) =>
+      alert.wallet_id !== active?.id && wallets.some((wallet) => wallet.id === alert.wallet_id),
+  );
+  const alertLines = [
+    ...(activeMark ? [alertWords(activeMark)] : []),
+    ...(otherMark ? [ANOTHER_ALERT] : []),
+  ];
+  const alertsId = useId();
 
   // Click outside and Escape both close; focus returns to the trigger.
   useEffect(() => {
@@ -494,8 +535,12 @@ function WalletSwitcher({
       onClick={() => setOpen(!open)}
       aria-haspopup="menu"
       aria-expanded={open}
-      title={collapsed ? (active ? active.name : "Switch wallet") : undefined}
+      title={
+        collapsed ? [active ? active.name : "Switch wallet", ...alertLines].join(" · ") : undefined
+      }
       aria-label={active ? `Wallet: ${active.name}` : "Switch wallet"}
+      // The name covers what is written inside: the alerts are told beside.
+      aria-describedby={alertLines.length > 0 ? alertsId : undefined}
       className={clsx(
         "flex w-full cursor-pointer items-center rounded-md bg-sunken/70",
         "transition-colors hover:bg-sunken",
@@ -504,11 +549,21 @@ function WalletSwitcher({
     >
       <span
         aria-hidden
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
+        className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
       >
         {/* `data-icon` names the glyph for a test, which should not read
             a class. */}
         <ActiveGlyph size={16} strokeWidth={1.5} data-icon={active?.icon ?? "wallet"} />
+        {/* Folded, the words have no room: the glyph stays, at the corner,
+            like the mark of an old sync. */}
+        {collapsed && (activeMark ?? otherMark) && (
+          <span
+            data-timelock-corner
+            className="absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending"
+          >
+            <TimelockGlyph alert={(activeMark ?? otherMark)!} size={14} />
+          </span>
+        )}
       </span>
       {!collapsed && (
         <>
@@ -516,12 +571,17 @@ function WalletSwitcher({
             <span data-full-name className="truncate font-ui text-sm font-medium text-text">
               {active?.name ?? "Select a wallet"}
             </span>
-            {active && (
-              <span className="tabular truncate text-[11px] text-muted">
-                {balanceOf(active)}
-              </span>
-            )}
+            {active && <BalanceLine balance={balanceOf(active)} alert={activeMark} />}
           </span>
+          {otherMark && (
+            <span
+              title={ANOTHER_ALERT}
+              data-timelock-other
+              className="inline-flex shrink-0 text-pending"
+            >
+              <TimelockGlyph alert={otherMark} size={14} />
+            </span>
+          )}
           <ChevronsUpDown
             size={14}
             strokeWidth={1.5}
@@ -540,6 +600,11 @@ function WalletSwitcher({
         <FullNameTooltip name={active.name}>{switcher}</FullNameTooltip>
       ) : (
         switcher
+      )}
+      {alertLines.length > 0 && (
+        <span id={alertsId} className="sr-only">
+          {alertLines.join(". ")}
+        </span>
       )}
 
       {menu.mounted && (
@@ -563,10 +628,13 @@ function WalletSwitcher({
             role="none"
             className="relative -m-1.5 min-h-0 overflow-y-auto p-1.5"
           >
-          {shown.map((wallet, index) => {
+          {[...raised, ...rest].map((wallet, position) => {
             const current = wallet.id === activeWalletId;
             const Glyph = walletGlyph(wallet.icon);
-            const dragging = drag.dragging === index;
+            // Its place among the rows that move; a raised one has none.
+            const index = position - raised.length;
+            const held = index < 0;
+            const dragging = !held && drag.dragging === index;
             return (
               // The grip sits beside the item, not in it: a button holds
               // no second control, and a drag must not switch wallets. The
@@ -574,7 +642,8 @@ function WalletSwitcher({
               <div
                 key={wallet.id}
                 role="none"
-                {...drag.rowProps(index)}
+                data-raised={held || undefined}
+                {...(held ? {} : drag.rowProps(index))}
                 className={clsx(
                   "group relative",
                   dragging && "z-10 rounded-md bg-surface opacity-80",
@@ -593,7 +662,7 @@ function WalletSwitcher({
                     className={clsx(
                       "flex w-full cursor-pointer items-center gap-2.5 rounded-md py-2 pl-2.5 text-left",
                       "transition-colors group-hover:bg-sunken/70",
-                      movable ? "pr-10" : "pr-2.5",
+                      movable && !held ? "pr-10" : "pr-2.5",
                       current ? "bg-sunken/50" : undefined,
                     )}
                   >
@@ -610,9 +679,7 @@ function WalletSwitcher({
                       <span data-full-name className="truncate font-ui text-sm font-medium text-text">
                         {wallet.name}
                       </span>
-                      <span className="tabular truncate text-[11px] text-muted">
-                        {balanceOf(wallet)}
-                      </span>
+                      <BalanceLine balance={balanceOf(wallet)} alert={markOf(wallet.id)} />
                     </span>
                     {current && (
                       <Check
@@ -624,7 +691,7 @@ function WalletSwitcher({
                     )}
                   </button>
                 </FullNameTooltip>
-                {movable && (
+                {movable && !held && (
                   // A 40px hand for a 14px glyph: the desktop minimum target.
                   <span
                     aria-hidden

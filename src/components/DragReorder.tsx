@@ -44,11 +44,16 @@ export interface DragReorder {
  * hands the new order to `onReorder`, Escape puts it back. Nothing
  * else moves while dragging; the parent swaps the order afterwards.
  *
- * Row spans are measured once, when the pointer goes down: the list
- * does not change under a drag, and reading layout on every move is
- * what makes a drag stutter.
+ * Row spans are measured once, when the pointer goes down: reading
+ * layout on every move is what makes a drag stutter. A list whose rows
+ * change under a drag, one added, gone or moved from elsewhere, puts
+ * the row back: neither the spans nor the indices are its own any more.
  */
-export function useDragReorder<T>(items: T[], onReorder: (next: T[]) => void): DragReorder {
+export function useDragReorder<T>(
+  items: T[],
+  keyOf: (item: T) => string,
+  onReorder: (next: T[]) => void,
+): DragReorder {
   const list = useRef<HTMLElement | null>(null);
   const spans = useRef<Span[]>([]);
   const startY = useRef(0);
@@ -122,6 +127,9 @@ export function useDragReorder<T>(items: T[], onReorder: (next: T[]) => void): D
     };
     // `finish` reads refs only, so the one captured here stays right.
   }, [active]);
+
+  const rows = JSON.stringify(items.map(keyOf));
+  useEffect(() => () => finish(false), [rows]);
 
   const lineY = (() => {
     if (!drag || drag.to === drag.from) return null;

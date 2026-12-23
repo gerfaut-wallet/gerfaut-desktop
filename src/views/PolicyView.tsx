@@ -1,14 +1,32 @@
 import { clsx } from "clsx";
-import { Check, ChevronRight, Clock, Coins, Copy, Lock } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  Check,
+  ChevronRight,
+  Clock,
+  Coins,
+  Copy,
+  Lock,
+  LockOpen,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { AddressChip } from "../components/AddressChip";
-import { IconButton } from "../components/Button";
+import { Button, IconButton } from "../components/Button";
 import { LoadFailure } from "../components/LoadFailure";
+import { Notice } from "../components/Notice";
 import { PageHeader } from "../components/PageHeader";
 import { Pill } from "../components/StatusPill";
 import { formatTimestamp, groupThousands } from "../lib/format";
 import { multipathDescriptor } from "../lib/descriptor";
-import type { PolicyBranch, PolicyKey, PolicySnapshot, WalletKind } from "../lib/ipc";
+import type {
+  Network,
+  PolicyBranch,
+  PolicyKey,
+  PolicySnapshot,
+  TimelockAlert,
+  WalletKind,
+} from "../lib/ipc";
 import type { Countdown as CountdownFigures } from "../lib/policy";
 import {
   branchStatus,
@@ -19,9 +37,12 @@ import {
   hasTimeBasedLocks,
   timelockText,
 } from "../lib/policy";
+import { mutedWords, noteWords } from "../lib/timelocks";
 import { useSnapshot, useWalletPolicy } from "../state/queries";
 import { useClipboard } from "../state/clipboard";
+import { useMuteTimelockAlert, useTimelockAlerts } from "../state/timelocks";
 import { useSwap } from "../lib/motion";
+import { SaveFailure } from "./settings/primitives";
 
 /** The `label` style: section names, roles, the estimated date. */
 const LABEL = "font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted";
@@ -35,6 +56,8 @@ export function PolicyView({ walletId }: { walletId: string }) {
   const snapshot = useSnapshot(walletId);
   const policy = useWalletPolicy(walletId);
   const name = snapshot.data?.meta.name;
+  const network = snapshot.data?.meta.network;
+  const alert = useTimelockAlerts(network).find((alert) => alert.wallet_id === walletId);
   // Loading, failed or read: each state fades in where the last stood.
   const state = policy.isPending ? "loading" : policy.isError || !policy.data ? "failed" : "read";
   const arrive = useSwap(state);
@@ -65,7 +88,15 @@ export function PolicyView({ walletId }: { walletId: string }) {
             onRetry={() => void policy.refetch()}
           />
         ) : (
-          <Body snapshot={policy.data} wallet={snapshot.data?.meta.kind} />
+          <Body
+            snapshot={policy.data}
+            wallet={snapshot.data?.meta.kind}
+            // Keyed: a refusal said of one wallet is not the next one's.
+            note={
+              alert &&
+              network && <TimelockNote key={walletId} alert={alert} network={network} />
+            }
+          />
         )}
       </div>
     </div>
@@ -100,7 +131,50 @@ function Placeholder() {
   );
 }
 
-function Body({ snapshot, wallet }: { snapshot: PolicySnapshot; wallet?: WalletKind }) {
+/** The timelock alert of the wallet, where it is acted on: what is near,
+    and the way to silence it until there is something new to say. Muted,
+    the note stays, greyed, with the way back. One element through both,
+    so the button keeps the focus it was pressed with. */
+function TimelockNote({ alert, network }: { alert: TimelockAlert; network: Network }) {
+  const mute = useMuteTimelockAlert(network);
+  const muted = alert.muted ?? null;
+  return (
+    <div>
+      <Notice
+        tone={muted ? "neutral" : "info"}
+        icon={muted ? BellOff : alert.standing.kind === "open" ? LockOpen : Clock}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            onTint
+            icon={muted ? Bell : BellOff}
+            busy={mute.isPending}
+            onClick={() => mute.mutate({ id: alert.wallet_id, muted: muted === null })}
+          >
+            {muted ? "Unmute" : "Mute"}
+          </Button>
+        }
+      >
+        <span role="status" className="tabular">
+          {muted ? mutedWords(muted) : noteWords(alert)}
+        </span>
+      </Notice>
+      <SaveFailure error={mute.error} />
+    </div>
+  );
+}
+
+function Body({
+  snapshot,
+  wallet,
+  note,
+}: {
+  snapshot: PolicySnapshot;
+  wallet?: WalletKind;
+  /** What to say of the policy before its details. */
+  note?: ReactNode;
+}) {
   const sentence = (
     <p className="max-w-[65ch] font-ui text-base text-pretty text-text">
       {describePolicy(snapshot)}
@@ -121,6 +195,7 @@ function Body({ snapshot, wallet }: { snapshot: PolicySnapshot; wallet?: WalletK
   return (
     <>
       {sentence}
+      {note}
       {/* One key needs no card: the sentence, the key and the descriptor
           say it all. */}
       {snapshot.kind !== "single_key" && (

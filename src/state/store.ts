@@ -68,6 +68,9 @@ interface UiState {
       it confirms. The Rust side starts and stops the watch on this
       preference as it is written. */
   notifyNewTx: boolean;
+  /** A notification when a timelock comes near, at each reminder, and
+      when its path opens. The Rust side reads the preference each time. */
+  notifyTimelocks: boolean;
   /** The welcome tour, open in front of the app or closed. One for the
       whole window: the first launch opens it, and so does About. */
   tour: "closed" | "open";
@@ -106,6 +109,8 @@ interface UiState {
       Rust side starts the watch on what the vault holds, so a switch
       left on over a refused write would promise alerts nobody sends. */
   setNotifyNewTx: (enabled: boolean) => Promise<void>;
+  /** Rejects, and puts the switch back, for the same reason. */
+  setNotifyTimelocks: (enabled: boolean) => Promise<void>;
   openTour: () => void;
   /** Closes the tour, however it was left, and remembers it as seen. */
   closeTour: () => void;
@@ -133,6 +138,7 @@ const UNTIL_THE_VAULT_ANSWERS: Preferences = {
   fiat_currency: "eur",
   price_source: "mempool_space",
   notify_new_tx: false,
+  notify_timelocks: false,
   explorer_ack: false,
 };
 
@@ -145,6 +151,7 @@ function fromPreferences(preferences: Preferences) {
     fiatCurrency: preferences.fiat_currency,
     fiatSource: preferences.price_source,
     notifyNewTx: preferences.notify_new_tx,
+    notifyTimelocks: preferences.notify_timelocks,
     explorerAck: preferences.explorer_ack,
   };
 }
@@ -199,9 +206,10 @@ function persist(key: string, value: string) {
 
 /** Writes a preference the window alone reads, shown at once, and lets
     a refusal go the same way: putting it back would undo what was
-    asked — amounts shown again under "Hide amounts". The one the Rust
-    side acts on, the alerts, is written by `setNotifyNewTx`, which says
-    a refusal; the two the price is asked by, by `setPair`. */
+    asked — amounts shown again under "Hide amounts". The two the Rust
+    side acts on, the alerts, are written by `setNotifyNewTx` and
+    `setNotifyTimelocks`, which say a refusal; the two the price is asked
+    by, by `setPair`. */
 function persistShared(change: PreferencesChange) {
   void writePreferences(change).catch(() => {});
 }
@@ -290,6 +298,16 @@ export const useUi = create<UiState>((set, get) => ({
       await writePreferences({ notify_new_tx: notifyNewTx });
     } catch (error) {
       set({ notifyNewTx: before });
+      throw error;
+    }
+  },
+  setNotifyTimelocks: async (notifyTimelocks) => {
+    const before = get().notifyTimelocks;
+    set({ notifyTimelocks });
+    try {
+      await writePreferences({ notify_timelocks: notifyTimelocks });
+    } catch (error) {
+      set({ notifyTimelocks: before });
       throw error;
     }
   },

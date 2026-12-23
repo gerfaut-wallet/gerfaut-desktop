@@ -23,13 +23,19 @@
 //! A transaction is announced once. The core keeps the record in the
 //! vault, and every path that announces goes through it: the events
 //! here, and the reports of a sync asked for by hand.
+//!
+//! The timelocks that come near are said from here too, under a switch
+//! of their own. They need no watch: they are read again after every
+//! sync and every hour, and the wallets that have some are kept synced
+//! when nothing else syncs them ([`keep_timelocks`]).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gerfaut_core::live::notice::{Context, Held, Notice};
+use gerfaut_core::live::notice::{Context, Held, Notice, NoticeKind};
 use gerfaut_core::live::{LiveEvent, LiveEvents};
+use gerfaut_core::wallet::meta::WalletMeta;
 use gerfaut_core::wallet::snapshot::SyncReport;
 use gerfaut_core::watch::{WatchLimitsChoice, WatchStatus};
 use gerfaut_core::{ErrorCode, WalletManager};
@@ -60,6 +66,14 @@ const MAX_HELD_WALLETS: usize = 512;
 /// clock is what tells.
 const CLOCK_EVERY: Duration = Duration::from_secs(30);
 const CLOCK_JUMP: Duration = Duration::from_secs(90);
+
+/// How often the timelocks are read again with no sync to ask for it:
+/// a deadline comes near without anything moving on the chain.
+const TIMELOCKS_EVERY: Duration = Duration::from_secs(3_600);
+/// How old the last sync of a wallet with a timelock gets before the app
+/// syncs it itself, the watch not running. Well under the two days past
+/// which the core announces nothing of a wallet.
+const TIMELOCKS_STALE: Duration = Duration::from_secs(12 * 3_600);
 
 /// What the task owes the window after an event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,9 +166,12 @@ pub(crate) struct LiveAlerts {
     /// What the task holds until a wallet's sync is over. Here rather
     /// than in the task, so that removing a wallet can reach it.
     announcer: std::sync::Mutex<Announcer>,
+    /// Held while the timelocks due are asked for and posted: what the
+    /// core returns is never returned again, so one asks at a time.
+    timelocks: tokio::sync::Mutex<()>,
     #[cfg(target_os = "linux")]
     shown: std::sync::Mutex<Shown>,
-    /// The tags this run posts payments' toasts under.
+    /// The tags this run posts its toasts under.
     #[cfg(windows)]
     pub(crate) tags: crate::toast::Tags,
 }
@@ -164,6 +181,7 @@ impl Default for LiveAlerts {
         LiveAlerts {
             task: tokio::sync::Mutex::new(None),
             announcer: std::sync::Mutex::new(Announcer::default()),
+            timelocks: tokio::sync::Mutex::new(()),
             #[cfg(target_os = "linux")]
             shown: std::sync::Mutex::new(Shown::default()),
             #[cfg(windows)]
@@ -227,13 +245,16 @@ impl ServerId for notify_rust::NotificationHandle {
     }
 }
 
-/// The notices of this run still on the server: one per payment, which
-/// a later notice replaces, and the lines that count the rest of a sync,
-/// each with the wallet it is about.
+/// The notices of this run still on the server: one per payment and one
+/// per wallet about its timelocks, which a later notice replaces, and
+/// the lines that count the rest of a sync, each with the wallet it is
+/// about.
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
     payments: HashMap<NoticeId, H>,
+    /// By wallet id.
+    timelocks: HashMap<String, H>,
     lines: Vec<(String, H)>,
 }
 
@@ -242,6 +263,7 @@ impl<H> Default for Shown<H> {
     fn default() -> Self {
         Shown {
             payments: HashMap::new(),
+            timelocks: HashMap::new(),
             lines: Vec::new(),
         }
     }
@@ -253,6 +275,33 @@ impl<H: ServerId> Shown<H> {
         self.payments.get(id).map(ServerId::server_id)
     }
 
+    /// The notice on the server that this one takes the place of: the
+    /// last one of its payment, or of its wallet's timelocks. Never one
+    /// for the other.
+    fn replaced_by(&self, notice: &Notice) -> Option<u32> {
+        match notice.kind {
+            NoticeKind::Timelock => self
+                .timelocks
+                .get(notice.wallet_id.as_ref()?)
+                .map(ServerId::server_id),
+            NoticeKind::Transaction | NoticeKind::Dropped => self.server_id(notice.id.as_ref()?),
+        }
+    }
+
+    /// Files what was just shown, for the next notice to replace and the
+    /// removal of its wallet to close.
+    fn keep(&mut self, notice: Notice, handle: H) {
+        match (notice.kind, notice.wallet_id) {
+            (NoticeKind::Timelock, Some(wallet_id)) => {
+                if self.timelocks.len() >= MAX_SHOWN && !self.timelocks.contains_key(&wallet_id) {
+                    self.timelocks.clear();
+                }
+                self.timelocks.insert(wallet_id, handle);
+            }
+            (_, wallet_id) => self.remember(notice.id, wallet_id.as_deref(), handle),
+        }
+    }
+
     /// Takes the notices of a wallet out, for the caller to close.
     fn forget_wallet(&mut self, wallet_id: &str) -> Vec<H> {
         let mut closing = Vec::new();
@@ -261,6 +310,7 @@ impl<H: ServerId> Shown<H> {
             .partition(|(id, _)| id.wallet_id == wallet_id);
         self.payments = kept;
         closing.extend(gone.into_values());
+        closing.extend(self.timelocks.remove(wallet_id));
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
             .into_iter()
             .partition(|(wallet, _)| wallet == wallet_id);
@@ -297,6 +347,12 @@ pub(crate) async fn enabled(manager: &WalletManager) -> bool {
     manager.preferences().await.notify_new_tx
 }
 
+/// Whether the person asked to be told when a timelock gets near. Apart
+/// from [`enabled`]: this one holds no connection open.
+async fn timelocks_enabled(manager: &WalletManager) -> bool {
+    manager.preferences().await.notify_timelocks
+}
+
 /// What the text depends on, read from the vault at the moment of
 /// posting: a name changed, a mask raised or a lock drawn since the
 /// sync began all count. Behind the lock, no wallet and no amount.
@@ -331,8 +387,9 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         .map_err(|e| e.to_string())
 }
 
-/// Posts a toast with a tag of the payment's own, which the next notice
-/// of that payment replaces: see [`crate::toast`].
+/// Posts a toast with a tag of its payment, or of its wallet's
+/// timelocks, which the next notice about it replaces: see
+/// [`crate::toast`].
 #[cfg(windows)]
 pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     crate::toast::post(app, notice)
@@ -341,7 +398,8 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
 /// Posts to the notification server directly, through notify-rust, the
 /// library the plugin posts with on Linux: the plugin drops the id. A
 /// notice about a payment the server may still show carries the id the
-/// server gave that one, and the server replaces it in place. The server
+/// server gave that one, and the server replaces it in place; so does
+/// the next notice about the timelocks of a wallet. The server
 /// is waited for on a thread of its own, never by the caller, and a
 /// notice it refuses is dropped, as the plugin does.
 #[cfg(target_os = "linux")]
@@ -357,7 +415,7 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         };
-        let replaces = notice.id.as_ref().and_then(|id| shown().server_id(id));
+        let replaces = shown().replaced_by(&notice);
         let mut notification = notify_rust::Notification::new();
         notification
             .summary(&notice.title)
@@ -367,7 +425,7 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
             notification.id(server_id);
         }
         if let Ok(handle) = notification.show() {
-            shown().remember(notice.id, notice.wallet_id.as_deref(), handle);
+            shown().keep(notice, handle);
         }
     });
     Ok(())
@@ -451,6 +509,123 @@ async fn claim_and_announce(app: &tauri::AppHandle, report: &SyncReport) -> bool
     true
 }
 
+/// The timelocks to announce now, as they may be posted now: the core
+/// decides what is due and records it as said, nothing while the switch
+/// is off, and the text is read against the lock as it is at this
+/// moment. A vault that cannot record it says nothing, and what was due
+/// waits for the next call.
+async fn timelock_notices(state: &AppState) -> Vec<Notice> {
+    let context = context(state).await;
+    match state.manager.timelock_notices(&context).await {
+        Ok(notices) => notices,
+        Err(error) => {
+            eprintln!("gerfaut: the timelocks due wait for the next look: {error}");
+            Vec::new()
+        }
+    }
+}
+
+/// Posts the timelocks that came near, reached a reminder or opened.
+/// Called after every sync, at launch and every hour, behind the lock
+/// too: said there, they name neither wallet nor path.
+pub(crate) async fn announce_timelocks(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let _one_at_a_time = state.live.timelocks.lock().await;
+    for notice in &timelock_notices(&state).await {
+        let _ = post(app, notice);
+    }
+}
+
+/// The wallets to sync now so that their timelocks are said in time:
+/// those of `with_timelocks` last synced over [`TIMELOCKS_STALE`] ago.
+/// None with the switch off, nor while the watch runs, which syncs them
+/// itself. A wallet never synced is left to its import.
+fn to_resync(
+    notifies: bool,
+    watching: bool,
+    with_timelocks: &[String],
+    wallets: &[WalletMeta],
+    now: u64,
+) -> Vec<String> {
+    if !notifies || watching {
+        return Vec::new();
+    }
+    wallets
+        .iter()
+        .filter(|wallet| with_timelocks.contains(&wallet.id))
+        .filter(|wallet| {
+            wallet
+                .last_sync
+                .as_ref()
+                .is_some_and(|stamp| now.saturating_sub(stamp.at) > TIMELOCKS_STALE.as_secs())
+        })
+        .map(|wallet| wallet.id.clone())
+        .collect()
+}
+
+/// [`to_resync`] against the vault and the watch as they are now, on
+/// the network in use.
+async fn stale_timelocks(state: &AppState) -> Vec<String> {
+    let notifies = timelocks_enabled(&state.manager).await;
+    let watching = state.live.task.lock().await.is_some();
+    let network = state.manager.settings().await.active_network;
+    let with_timelocks = state.manager.wallets_with_timelocks(network).await;
+    let wallets = state.manager.list_wallets(Some(network)).await;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    to_resync(notifies, watching, &with_timelocks, &wallets, now)
+}
+
+/// Syncs the wallets whose timelocks were read too long ago, one after
+/// the other. What a sync finds is claimed as after any other, and the
+/// window is told as when the watch syncs. A failure is left for the
+/// next hour: nobody asked for this sync.
+async fn resync_timelocks(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    for id in stale_timelocks(&state).await {
+        // A sync can take minutes: the switch, the watch, or a sync asked
+        // for meanwhile may have settled the rest.
+        if !stale_timelocks(&state).await.contains(&id) {
+            continue;
+        }
+        let Ok(report) = state.manager.sync_wallet(&id).await else {
+            continue;
+        };
+        announce_report(app, &report).await;
+        if !state.is_locked() {
+            let _ = app.emit(EVENT_WALLET_SYNCED, WalletSignal { wallet_id: id });
+        }
+    }
+}
+
+/// Whether an hour went by on the wall clock, which counts the time a
+/// machine slept, as timers do not all do. A clock set back is taken for
+/// one: it costs one more look.
+fn timelocks_due(last: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(last)
+        .map_or(true, |elapsed| elapsed >= TIMELOCKS_EVERY)
+}
+
+/// Says the timelocks due at launch, then every hour for as long as the
+/// process runs, window minimised or locked included. The launch syncs
+/// nothing here: the window does, once it is open.
+pub(crate) async fn keep_timelocks(app: tauri::AppHandle) {
+    announce_timelocks(&app).await;
+    let mut last = SystemTime::now();
+    loop {
+        tokio::time::sleep(CLOCK_EVERY).await;
+        let now = SystemTime::now();
+        if !timelocks_due(last, now) {
+            continue;
+        }
+        last = now;
+        resync_timelocks(&app).await;
+        announce_timelocks(&app).await;
+    }
+}
+
 /// Reads the events until the watch stops.
 async fn run(app: tauri::AppHandle, mut events: LiveEvents) {
     while let Some(event) = events.next().await {
@@ -464,6 +639,7 @@ async fn run(app: tauri::AppHandle, mut events: LiveEvents) {
         // Behind the lock the window is told nothing of a wallet, not
         // even that one moved: it reads everything again at the unlock.
         let locked = app.state::<AppState>().is_locked();
+        let synced = matches!(signal, Signal::WalletSynced { .. });
         match signal {
             Signal::Status => {
                 let _ = app.emit(EVENT_STATUS, ());
@@ -486,6 +662,9 @@ async fn run(app: tauri::AppHandle, mut events: LiveEvents) {
                 );
             }
             Signal::WalletSynced { .. } | Signal::SyncFailed { .. } => {}
+        }
+        if synced {
+            announce_timelocks(&app).await;
         }
     }
 }
@@ -839,6 +1018,147 @@ mod tests {
         assert_eq!(shown.server_id(&id("w2", "a")), Some(21));
         assert_eq!(shown.forget_wallet("w2").len(), 2);
         assert_eq!(shown.forget_wallet("w1"), Vec::<Shows>::new());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn notice(kind: NoticeKind, id: Option<NoticeId>, wallet_id: Option<&str>) -> Notice {
+        Notice {
+            title: "Cold storage".to_owned(),
+            body: "Recovery opens in about 12 days".to_owned(),
+            kind,
+            id,
+            wallet_id: wallet_id.map(str::to_owned),
+        }
+    }
+
+    /// The next notice about the timelocks of a wallet takes the place
+    /// of the last one, and of no other: not of another wallet's, nor of
+    /// a payment's of the same wallet, which keeps its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_timelock_notice_replaces_that_wallets_last_one_only() {
+        let timelock = |wallet_id: &str| notice(NoticeKind::Timelock, None, Some(wallet_id));
+        let payment = notice(
+            NoticeKind::Transaction,
+            Some(NoticeId {
+                wallet_id: "w1".to_owned(),
+                txid: "a".to_owned(),
+            }),
+            Some("w1"),
+        );
+        let mut shown: Shown<Shows> = Shown::default();
+        shown.keep(payment.clone(), Shows(1));
+        assert_eq!(shown.replaced_by(&timelock("w1")), None);
+        shown.keep(timelock("w1"), Shows(2));
+        shown.keep(timelock("w2"), Shows(3));
+        assert_eq!(shown.replaced_by(&timelock("w1")), Some(2));
+        assert_eq!(shown.replaced_by(&timelock("w2")), Some(3));
+        assert_eq!(shown.replaced_by(&payment), Some(1));
+        shown.keep(timelock("w1"), Shows(4));
+        assert_eq!(shown.replaced_by(&timelock("w1")), Some(4));
+
+        // The line that says more are waiting names no wallet: it takes
+        // no one's place, and is not kept.
+        let more = notice(NoticeKind::Timelock, None, None);
+        assert_eq!(shown.replaced_by(&more), None);
+        shown.keep(more.clone(), Shows(9));
+        assert_eq!(shown.replaced_by(&more), None);
+
+        // Removed, the wallet takes its notices along.
+        let mut closing = shown.forget_wallet("w1");
+        closing.sort_by_key(|handle| handle.0);
+        assert_eq!(closing, vec![Shows(1), Shows(4)]);
+        assert_eq!(shown.replaced_by(&timelock("w1")), None);
+        assert_eq!(shown.replaced_by(&timelock("w2")), Some(3));
+
+        for i in 0..(MAX_SHOWN * 2) {
+            shown.keep(timelock(&format!("many{i}")), Shows(5));
+            assert!(shown.timelocks.len() <= MAX_SHOWN);
+        }
+    }
+
+    /// A wallet last synced at `synced`, or never. The BIP 173 example
+    /// address: public.
+    fn wallet_synced(id: &str, synced: Option<u64>) -> WalletMeta {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": "Vault",
+            "icon": "wallet",
+            "network": "signet",
+            "kind": { "type": "single_address", "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx" },
+            "recognized_as": "address",
+            "created_at": 1,
+            "gap_limit": 20,
+            "scan_gap": 20,
+            "labels": {},
+            "last_sync": synced.map(|at| serde_json::json!({
+                "at": at,
+                "tip_height": 1,
+                "backend": "example.invalid",
+            })),
+            "cached": {
+                "balance": BalanceSnapshot::default(),
+                "tx_count": 0,
+            },
+        }))
+        .unwrap()
+    }
+
+    /// The app syncs by itself what its timelock alerts would otherwise
+    /// go quiet on, and nothing else: past twelve hours, wallets with a
+    /// timelock, the switch on and no watch to do it.
+    #[test]
+    fn stale_wallets_with_timelocks_are_synced_when_nothing_else_does() {
+        const HOUR: u64 = 3_600;
+        let now = 1_000 * HOUR;
+        let wallets = [
+            wallet_synced("old", Some(now - 13 * HOUR)),
+            wallet_synced("just", Some(now - 12 * HOUR)),
+            wallet_synced("fresh", Some(now - HOUR)),
+            wallet_synced("never", None),
+            wallet_synced("ahead", Some(now + HOUR)),
+            wallet_synced("plain", Some(now - 100 * HOUR)),
+            wallet_synced("older", Some(now - 40 * HOUR)),
+        ];
+        let with_timelocks: Vec<String> = ["old", "just", "fresh", "never", "ahead", "older"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(
+            to_resync(true, false, &with_timelocks, &wallets, now),
+            ["old", "older"]
+        );
+        assert!(to_resync(false, false, &with_timelocks, &wallets, now).is_empty());
+        assert!(to_resync(true, true, &with_timelocks, &wallets, now).is_empty());
+    }
+
+    #[test]
+    fn timelocks_are_read_again_every_hour_of_the_clock() {
+        let last = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!timelocks_due(last, last + Duration::from_secs(3_599)));
+        assert!(timelocks_due(last, last + Duration::from_secs(3_600)));
+        // A machine that slept two days, and a clock set back.
+        assert!(timelocks_due(last, last + Duration::from_secs(172_800)));
+        assert!(timelocks_due(last, last - Duration::from_secs(60)));
+    }
+
+    /// The watch follows the transactions' switch alone: the timelocks'
+    /// one holds no connection open.
+    #[test]
+    fn the_timelock_switch_starts_no_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let manager = WalletManager::open(dir.path(), VaultKey::Raw([7u8; 32])).unwrap();
+        assert!(!runtime.block_on(timelocks_enabled(&manager)));
+        runtime
+            .block_on(
+                manager.set_preferences(gerfaut_core::prefs::PreferencesChange {
+                    notify_timelocks: Some(true),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        assert!(runtime.block_on(timelocks_enabled(&manager)));
+        assert!(!runtime.block_on(enabled(&manager)));
     }
 
     /// A flood of wallet ids never grows the map without end.

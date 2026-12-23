@@ -20,6 +20,9 @@ use gerfaut_core::manager::{SyncAllReport, WalletSync};
 use gerfaut_core::network::Network;
 use gerfaut_core::prefs::{Preferences, PreferencesChange};
 use gerfaut_core::store::{Settings, VaultKey};
+use gerfaut_core::timelock::{
+    TimelockAlert, TimelockAlerts, TimelockAlertsChange, WalletTimelockAlerts,
+};
 use gerfaut_core::wallet::meta::{WalletIcon, WalletMeta};
 use gerfaut_core::wallet::policy::PolicySnapshot;
 use gerfaut_core::wallet::snapshot::{
@@ -533,6 +536,7 @@ async fn sync_wallet(
     state.unlocked()?;
     let report = state.manager.sync_wallet(&id).await?;
     live::announce_report(&app, &report).await;
+    live::announce_timelocks(&app).await;
     Ok(report)
 }
 
@@ -547,6 +551,7 @@ async fn rescan_wallet(
     state.unlocked()?;
     let report = state.manager.rescan_wallet(&id).await?;
     live::announce_report(&app, &report).await;
+    live::announce_timelocks(&app).await;
     Ok(report)
 }
 
@@ -581,6 +586,7 @@ async fn sync_all(
     for report in &all.reports {
         live::announce_report(&app, report).await;
     }
+    live::announce_timelocks(&app).await;
     Ok(all)
 }
 
@@ -625,6 +631,67 @@ async fn set_wallet_live_pinned(
 ) -> CommandResult<()> {
     state.unlocked()?;
     Ok(state.manager.set_wallet_live_pinned(&id, pinned).await?)
+}
+
+/// The wallets of a network whose timelocks are near, the most pressing
+/// first. Empty while nothing asks for them.
+#[tauri::command]
+async fn timelock_alerts(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<Vec<TimelockAlert>> {
+    state.unlocked()?;
+    Ok(state.manager.timelock_alerts(network).await)
+}
+
+/// The wallets of a network with a timelock: those Settings offers
+/// alerts of their own for.
+#[tauri::command]
+async fn wallets_with_timelocks(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<Vec<String>> {
+    state.unlocked()?;
+    Ok(state.manager.wallets_with_timelocks(network).await)
+}
+
+/// Changes some of the timelock alerts, and answers them all as stored.
+/// Whether this device notifies is a preference: see
+/// [`set_preferences`].
+#[tauri::command]
+async fn set_timelock_settings(
+    state: tauri::State<'_, AppState>,
+    change: TimelockAlertsChange,
+) -> CommandResult<TimelockAlerts> {
+    state.unlocked()?;
+    Ok(state.manager.set_timelock_settings(change).await?)
+}
+
+/// Makes one wallet follow rules of its own, or leaves it out of the
+/// alerts.
+#[tauri::command]
+async fn set_wallet_timelock_alerts(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    alerts: WalletTimelockAlerts,
+) -> CommandResult<()> {
+    state.unlocked()?;
+    Ok(state
+        .manager
+        .set_wallet_timelock_alerts(&id, alerts)
+        .await?)
+}
+
+/// Mutes the timelock alert of a wallet until it has something new to
+/// say, or brings it back.
+#[tauri::command]
+async fn mute_timelock_alert(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    muted: bool,
+) -> CommandResult<()> {
+    state.unlocked()?;
+    Ok(state.manager.mute_timelock_alert(&id, muted).await?)
 }
 
 /// Puts the listed wallets in that order; wallets not listed keep
@@ -786,7 +853,8 @@ async fn set_app_pref(
 
 /// Changes some of the preferences both apps keep, and answers them all
 /// as stored. A change of the alerts starts or stops the live watch in
-/// the same breath, so the window has no second call to forget.
+/// the same breath, so the window has no second call to forget, and the
+/// timelocks near already are said as soon as they are asked for.
 #[tauri::command]
 async fn set_preferences(
     app: tauri::AppHandle,
@@ -797,6 +865,9 @@ async fn set_preferences(
     let stored = state.manager.set_preferences(change).await?;
     if change.notify_new_tx.is_some() {
         live::apply(&app).await;
+    }
+    if change.notify_timelocks == Some(true) {
+        live::announce_timelocks(&app).await;
     }
     Ok(stored)
 }
@@ -1404,6 +1475,9 @@ fn open_vault(app: &tauri::AppHandle) -> CommandResult<()> {
         live::apply(&handle).await;
         live::keep_time(handle).await;
     });
+    // The timelocks have a turn of their own: a slow sync there must not
+    // keep the clock above from being looked at.
+    tauri::async_runtime::spawn(live::keep_timelocks(app.clone()));
     Ok(())
 }
 
@@ -1657,6 +1731,11 @@ pub fn run() {
             tor_activity,
             set_tor_settings,
             tor_connect,
+            timelock_alerts,
+            wallets_with_timelocks,
+            set_timelock_settings,
+            set_wallet_timelock_alerts,
+            mute_timelock_alert,
             live::live_status,
             live::live_limits,
             live::send_test_notification,
@@ -2769,6 +2848,10 @@ mod tests {
             assert!(
                 body.contains("live::announce_report("),
                 "{name} runs a sync, so it claims after it with live::announce_report"
+            );
+            assert!(
+                body.contains("live::announce_timelocks("),
+                "{name} runs a sync, so it says after it the timelocks that came near"
             );
         }
         assert_eq!(checked, 3, "sync_wallet, rescan_wallet and sync_all");

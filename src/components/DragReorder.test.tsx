@@ -13,11 +13,17 @@ const SPANS: Record<string, [number, number]> = {
   "row-c": [96, 136],
 };
 
-function Harness({ onReorder }: { onReorder: (next: string[]) => void }) {
-  const drag = useDragReorder(ITEMS, onReorder);
+function Harness({
+  onReorder,
+  items = ITEMS,
+}: {
+  onReorder: (next: string[]) => void;
+  items?: string[];
+}) {
+  const drag = useDragReorder(items, (item) => item, onReorder);
   return (
     <ul ref={drag.listRef} data-testid="list" className="relative">
-      {ITEMS.map((item, index) => (
+      {items.map((item, index) => (
         <li
           key={item}
           {...drag.rowProps(index)}
@@ -51,6 +57,24 @@ afterEach(() => {
 });
 
 describe("dragging a row", () => {
+  it("puts the row back when the list changes under it, and moves no other", () => {
+    mockGeometry();
+    const onReorder = vi.fn();
+    const { rerender } = render(<Harness onReorder={onReorder} />);
+    fireEvent.pointerDown(screen.getByTestId("grip-b"), { button: 0, clientY: 68 });
+    fireEvent.pointerMove(screen.getByTestId("grip-b"), { clientY: 130 });
+
+    // The same rows read again: the drag goes on.
+    rerender(<Harness onReorder={onReorder} items={[...ITEMS]} />);
+    expect(screen.getByTestId("row-b")).toHaveAttribute("data-dragging", "true");
+
+    rerender(<Harness onReorder={onReorder} items={["b", "c"]} />);
+    expect(screen.getByTestId("row-b")).not.toHaveAttribute("data-dragging");
+    expect(document.body.style.cursor).toBe("");
+    fireEvent.pointerUp(screen.getByTestId("grip-b"));
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
   it("follows the pointer, shows where the row lands, and hands over the new order", () => {
     mockGeometry();
     const onReorder = vi.fn();

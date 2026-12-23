@@ -6,7 +6,8 @@
 //! with neither, so the confirmation of a payment used to sit beside
 //! its pending notice. Here a notice about a payment carries a tag
 //! drawn from its [`NoticeId`], and the next notice of that payment
-//! replaces it, as the id does on Linux.
+//! replaces it, as the id does on Linux. A notice about the timelocks of
+//! a wallet carries a tag of that wallet's own, for the same reason.
 //!
 //! The tag names the payment without saying which: a keyed hash of the
 //! wallet and the txid, under a key drawn when the process starts.
@@ -20,10 +21,10 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::path::Path;
 
-use gerfaut_core::live::notice::NoticeId;
+use gerfaut_core::live::notice::{Notice, NoticeId, NoticeKind};
 
-/// The group every notice about a payment is posted in. A toast is
-/// known by its tag and its group together.
+/// The group every notice with a tag is posted in. A toast is known by
+/// its tag and its group together.
 #[cfg(windows)]
 pub(crate) const GROUP: &str = "payments";
 
@@ -47,6 +48,21 @@ impl Tags {
     pub(crate) fn of(&self, id: &NoticeId) -> String {
         format!("{:016x}", self.key.hash_one(id))
     }
+
+    /// The tag a notice is posted under: its payment's, or the one of
+    /// its wallet's timelocks. None for a line that counts the rest,
+    /// which takes no one's place.
+    pub(crate) fn for_notice(&self, notice: &Notice) -> Option<String> {
+        match notice.kind {
+            NoticeKind::Timelock => notice
+                .wallet_id
+                .as_ref()
+                .map(|wallet_id| format!("{:016x}", self.key.hash_one(("timelock", wallet_id)))),
+            NoticeKind::Transaction | NoticeKind::Dropped => {
+                notice.id.as_ref().map(|id| self.of(id))
+            }
+        }
+    }
 }
 
 /// The AppUserModelID to post under. The installer gives the Start menu
@@ -67,17 +83,11 @@ pub(crate) fn app_id<'a>(exe_dir: &Path, identifier: &'a str) -> &'a str {
 /// the plugin instead, without the tag: a notice beside its pending one
 /// is better than no notice at all.
 #[cfg(windows)]
-pub(crate) fn post(
-    app: &tauri::AppHandle,
-    notice: &gerfaut_core::live::notice::Notice,
-) -> Result<(), String> {
+pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     use tauri::Manager;
     use tauri_plugin_notification::NotificationExt;
 
-    let tag = notice
-        .id
-        .as_ref()
-        .map(|id| app.state::<crate::AppState>().live.tags.of(id));
+    let tag = app.state::<crate::AppState>().live.tags.for_notice(notice);
     let exe_dir = tauri::utils::platform::current_exe()
         .map_err(|e| e.to_string())?
         .parent()
@@ -153,6 +163,33 @@ mod tests {
         // Short enough for every Windows 10, and nothing but hex digits.
         assert_eq!(pending.len(), 16);
         assert!(pending.chars().all(|c| c.is_ascii_hexdigit()), "{pending}");
+    }
+
+    /// The timelocks of a wallet have one tag for all their notices,
+    /// which is no other wallet's and no payment's.
+    #[test]
+    fn the_timelocks_of_a_wallet_keep_a_tag_of_their_own() {
+        let notice = |kind: NoticeKind, id: Option<NoticeId>, wallet_id: Option<&str>| Notice {
+            title: "Cold storage".to_owned(),
+            body: "Recovery is open".to_owned(),
+            kind,
+            id,
+            wallet_id: wallet_id.map(str::to_owned),
+        };
+        let tags = Tags::default();
+        let of =
+            |wallet_id: &str| tags.for_notice(&notice(NoticeKind::Timelock, None, Some(wallet_id)));
+        let tag = of("w1").unwrap();
+        assert_eq!(of("w1").as_ref(), Some(&tag));
+        assert_ne!(of("w2").as_ref(), Some(&tag));
+        assert_eq!(tag.len(), 16);
+
+        let payment = notice(NoticeKind::Transaction, Some(id("w1", "aa")), Some("w1"));
+        assert_eq!(tags.for_notice(&payment), Some(tags.of(&id("w1", "aa"))));
+        assert_ne!(tags.for_notice(&payment), Some(tag));
+        for kind in [NoticeKind::Timelock, NoticeKind::Transaction] {
+            assert_eq!(tags.for_notice(&notice(kind, None, None)), None);
+        }
     }
 
     /// The tag says nothing of the txid: it holds none of it, and a run

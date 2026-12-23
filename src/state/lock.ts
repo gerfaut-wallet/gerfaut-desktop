@@ -67,6 +67,7 @@ const SHUT: Omit<Settings, "active_network" | "app_lock" | "app_prefs"> = {
     fiat_currency: "eur",
     price_source: "mempool_space",
     notify_new_tx: false,
+    notify_timelocks: false,
     explorer_ack: false,
   },
 };

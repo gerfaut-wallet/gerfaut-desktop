@@ -28,6 +28,7 @@ import { useSyncAll } from "../state/queries";
 import { useUi } from "../state/store";
 import { FieldLabel, Segmented, Toggle } from "./settings/primitives";
 import { sentence } from "../lib/sentence";
+import { alertsSummary } from "../lib/timelocks";
 
 /** What a restore says when the backup does not open, by the core's
     code. The cipher cannot tell a wrong password from a file altered
@@ -153,7 +154,10 @@ function outOfReach(wallet: BackupWalletPreview): boolean {
 function SettingsPreview({ preview }: { preview: BackupPreview }) {
   const { backends, electrum_hosts: hosts } = preview;
   const gapLimit = preview.gap_limit;
-  if (backends.length === 0 && hosts.length === 0 && gapLimit === null) return null;
+  const alerts = preview.timelock_alerts ?? null;
+  if (backends.length === 0 && hosts.length === 0 && gapLimit === null && alerts === null) {
+    return null;
+  }
   const inTheClear = backends.some((entry) => entry.cleartext);
   const leavingTor = backends
     .filter((entry) => entry.leaves_tor)
@@ -176,6 +180,12 @@ function SettingsPreview({ preview }: { preview: BackupPreview }) {
           <div className="flex flex-wrap items-baseline gap-x-2">
             <dt className="font-ui text-xs text-muted">Gap limit</dt>
             <dd className="tabular font-ui text-xs text-text">{gapLimit}</dd>
+          </div>
+        )}
+        {alerts !== null && (
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <dt className="font-ui text-xs text-muted">Timelock alerts</dt>
+            <dd className="tabular min-w-0 font-ui text-xs text-text">{alertsSummary(alerts)}</dd>
           </div>
         )}
         {hosts.length > 0 && (
@@ -400,7 +410,8 @@ export function BackupExportModal({
                 Include node settings
               </p>
               <p className="font-ui text-xs text-muted">
-                Your backend choice, accepted certificates and gap limit.
+                Your backend choice, accepted certificates, gap limit and timelock
+                alerts.
               </p>
             </div>
             <Toggle
@@ -799,8 +810,9 @@ export function BackupRestoreModal({
                     Apply node settings
                   </p>
                   <p className="font-ui text-xs text-muted">
-                    Replaces your backend choice and gap limit with the backup's, and adds
-                    the certificates it accepted.
+                    {preview.timelock_alerts
+                      ? "Replaces your backend choice, gap limit and timelock alerts with the backup's, and adds the certificates it accepted."
+                      : "Replaces your backend choice and gap limit with the backup's, and adds the certificates it accepted."}
                   </p>
                 </div>
                 <Toggle

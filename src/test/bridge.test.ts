@@ -122,6 +122,16 @@ const syncStamp = object<ipc.SyncStamp>("SyncStamp")({ at: num, tip_height: num,
 // The picker's own list, so the core's file holds it to every id, both ways.
 const walletIcon: Schema<ipc.WalletIconId> = literal("WalletIcon", ...WALLET_ICONS);
 const cachedTotals = object<ipc.WalletMeta["cached"]>("CachedTotals")({ balance: balanceSnapshot, tx_count: num });
+const threshold = tagged<ipc.Threshold>("Threshold")("unit", {
+  days: { value: num },
+  blocks: { value: num },
+});
+const alertPaths: Schema<ipc.AlertPaths> = literal("AlertPaths", "recovery", "all");
+const walletTimelockAlerts = object<ipc.WalletTimelockAlerts>("WalletTimelockAlerts")({
+  enabled: bool,
+  threshold: optional(threshold),
+  paths: optional(alertPaths),
+});
 const walletMeta = object<ipc.WalletMeta>("WalletMeta")({
   id: str,
   name: str,
@@ -136,6 +146,7 @@ const walletMeta = object<ipc.WalletMeta>("WalletMeta")({
   last_sync: nullable(syncStamp),
   cached: cachedTotals,
   live_pinned: optional(bool),
+  timelock_alerts: optional(walletTimelockAlerts),
 });
 const txStatus = tagged<ipc.TxStatus>("TxStatus")("state", {
   confirmed: { height: num, timestamp: nullable(num) },
@@ -431,6 +442,44 @@ const backendCheck = tagged<ipc.BackendCheck>("BackendCheck")("outcome", {
   cancelled: {},
 });
 
+// --- timelock alerts -------------------------------------------------------
+
+const timelockAlerts = object<ipc.TimelockAlerts>("TimelockAlerts")({
+  threshold,
+  paths: alertPaths,
+  badge: bool,
+  on_top: bool,
+  reminders: array(num),
+});
+const timelockAlertsChange = object<ipc.TimelockAlertsChange>("TimelockAlertsChange")({
+  threshold: optional(threshold),
+  paths: optional(alertPaths),
+  badge: optional(bool),
+  on_top: optional(bool),
+  reminders: optional(array(num)),
+});
+const timelockStanding = tagged<ipc.TimelockStanding>("TimelockStanding")("kind", {
+  closing: { until: remaining },
+  open: {},
+});
+const mutedUntil = tagged<ipc.MutedUntil>("MutedUntil")("kind", {
+  reminder: { days: num },
+  opening: {},
+  another_coin: {},
+});
+const timelockAlert = object<ipc.TimelockAlert>("TimelockAlert")({
+  wallet_id: str,
+  path: str,
+  role: branchRole,
+  standing: timelockStanding,
+  coins: num,
+  of: num,
+  badge: bool,
+  on_top: bool,
+  muted: optional(nullable(mutedUntil)),
+  as_of: num,
+});
+
 // --- prices and preferences ------------------------------------------------
 
 const priceSource: Schema<ipc.PriceSource> = literal("PriceSource", "mempool_space", "coingecko");
@@ -466,6 +515,7 @@ const preferences = object<ipc.Preferences>("Preferences")({
   fiat_currency: fiatCurrency,
   price_source: priceSource,
   notify_new_tx: bool,
+  notify_timelocks: bool,
   explorer_ack: bool,
 });
 const preferencesChange = object<ipc.PreferencesChange>("PreferencesChange")({
@@ -475,6 +525,7 @@ const preferencesChange = object<ipc.PreferencesChange>("PreferencesChange")({
   fiat_currency: optional(fiatCurrency),
   price_source: optional(priceSource),
   notify_new_tx: optional(bool),
+  notify_timelocks: optional(bool),
   explorer_ack: optional(bool),
 });
 const priceQuote = object<ipc.PriceQuote>("PriceQuote")({
@@ -519,6 +570,7 @@ const settings = object<ipc.Settings>("Settings")({
   retired_servers: optional(partialRecord(network, str)),
   tor: torSettings,
   preferences,
+  timelock_alerts: optional(timelockAlerts),
 });
 const diagnosticContext = object<ipc.DiagnosticContext>("DiagnosticContext")({
   app_version: str,
@@ -567,6 +619,7 @@ const backupPreview = object<ipc.BackupPreview>("BackupPreview")({
   backends: array(backupBackendPreview),
   electrum_hosts: array(str),
   gap_limit: nullable(num),
+  timelock_alerts: optional(nullable(timelockAlerts)),
 });
 const importChoices = object<ipc.ImportChoices>("ImportChoices")({
   indexes: nullable(array(num)),
@@ -824,6 +877,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   BackupBackendPreview: backupBackendPreview,
   BackupBundle: backupBundle,
   BackupOptions: backupOptions,
+  AlertPaths: alertPaths,
   BackupPreview: backupPreview,
   BackupWalletPreview: backupWalletPreview,
   BalanceSnapshot: balanceSnapshot,
@@ -872,6 +926,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   LockState: lockState,
   LockVerdict: lockVerdict,
   LoopbackOwner: loopbackOwner,
+  MutedUntil: mutedUntil,
   Network: network,
   NewTx: newTx,
   Notice: { away: LIVE_STAYS_IN_RUST },
@@ -914,9 +969,14 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   SyncFailure: syncFailure,
   SyncReport: syncReport,
   SyncStamp: syncStamp,
+  Threshold: threshold,
   TimeBasis: timeBasis,
   Timelock: timelock,
+  TimelockAlert: timelockAlert,
+  TimelockAlerts: timelockAlerts,
+  TimelockAlertsChange: timelockAlertsChange,
   TimelockRef: timelockRef,
+  TimelockStanding: timelockStanding,
   TorActivity: torActivity,
   TorMode: torMode,
   TorRoute: torRoute,
@@ -947,6 +1007,7 @@ const CONTRACT: Record<string, AnySchema | Away> = {
   WalletKind: walletKind,
   WalletMeta: walletMeta,
   WalletSync: walletSync,
+  WalletTimelockAlerts: walletTimelockAlerts,
   WalletRef: walletRef,
   WalletSnapshot: walletSnapshot,
   WatchLimits: watchLimits,
