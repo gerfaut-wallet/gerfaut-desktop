@@ -16,6 +16,7 @@ import { Button, Disclosure, IconButton } from "../../components/Button";
 import { CoverageBadge } from "../../components/CoverageBadge";
 import { DropLine, useDragReorder } from "../../components/DragReorder";
 import { Notice } from "../../components/Notice";
+import { TimelockPill } from "../../components/TimelockBadge";
 import { errorMessage, plainMessage } from "../../lib/ipc";
 import type { WalletMeta } from "../../lib/ipc";
 import { moveItem } from "../../lib/reorder";
@@ -31,6 +32,7 @@ import {
   useSetWalletLivePinned,
 } from "../../state/queries";
 import { useUi } from "../../state/store";
+import { useTimelockAlerts } from "../../state/timelocks";
 import { useWalletOrder } from "../../state/walletOrder";
 import { useWalletSyncOf } from "../../state/walletSync";
 import { SaveFailure, SectionCard, SettingRow, Toggle } from "./primitives";
@@ -107,10 +109,13 @@ export function WalletsSection({
   const setIcon = useSetWalletIcon();
   const rescan = useRescanWallet();
   const { shown, reorder } = useWalletOrder(wallets);
-  const drag = useDragReorder(shown, reorder);
+  const drag = useDragReorder(shown, (wallet) => wallet.id, reorder);
   // How much of each wallet the live watch hears: a badge on the rows
   // only while it is short of room.
   const live = useLiveStatus();
+  // The mark of the switcher, without its order: this list is where the
+  // order is chosen, so it always shows it as it is.
+  const alerts = useTimelockAlerts(wallets[0]?.network);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   /** What a removal left behind, under its row. */
   const [removeFailure, setRemoveFailure] = useState<{ id: string; error: unknown } | null>(
@@ -165,6 +170,7 @@ export function WalletsSection({
             {shown.map((wallet, index) => {
               const single = wallet.kind.type === "single_address";
               const coverage = coverageOf(live.data?.status, wallet.id);
+              const alert = alerts.find((one) => one.badge && one.wallet_id === wallet.id);
               const dragging = drag.dragging === index;
               const first = index === 0;
               const last = index === shown.length - 1;
@@ -187,14 +193,20 @@ export function WalletsSection({
                       under it when the row is too narrow for both: a row
                       that squeezed the name to nothing named nothing.
                       The room asked for holds the grip, the icon and a
-                      name of some twenty characters; a coverage badge
-                      beside the name asks for that much more before the
-                      actions may stay on its line. */}
+                      name of some twenty characters; a badge beside
+                      the name asks for that much more before the actions
+                      may stay on its line. */}
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <span
                       className={clsx(
                         "flex min-w-0 items-center gap-2.5",
-                        coverage ? "flex-[1_1_22rem]" : "flex-[1_1_16rem]",
+                        coverage && alert
+                          ? "flex-[1_1_28rem]"
+                          : coverage
+                            ? "flex-[1_1_22rem]"
+                            : alert
+                              ? "flex-[1_1_19rem]"
+                              : "flex-[1_1_16rem]",
                         // The room Move up and Move down take once they
                         // show: a long name ends on its ellipsis before
                         // them, not under them.
@@ -268,6 +280,7 @@ export function WalletsSection({
                               {wallet.name}
                             </span>
                             {coverage && <CoverageBadge coverage={coverage} />}
+                            {alert && <TimelockPill alert={alert} />}
                           </span>
                           <span className="truncate font-ui text-xs text-muted">
                             {single ? "Single address" : "Descriptor wallet"}

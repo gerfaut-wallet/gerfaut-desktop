@@ -167,6 +167,9 @@ export interface WalletMeta {
   /** Watched live before any other wallet when Live cannot follow every
       address. Absent while off. */
   live_pinned?: boolean;
+  /** What its timelock alerts do their own way. Absent while they follow
+      the settings. */
+  timelock_alerts?: WalletTimelockAlerts;
 }
 
 export type TxStatus =
@@ -394,7 +397,8 @@ export type BranchState =
   | { kind: "needs_preimage" };
 
 /** The tone the core shows a branch's state in: confirmed when it is
-    open, pending when it opens in under thirty days, neutral otherwise. */
+    open, pending when it opens within the threshold of the timelock
+    alerts, neutral otherwise. */
 export type BranchTone = "confirmed" | "pending" | "neutral";
 
 /** One way to spend: a top-level alternative of the policy. */
@@ -458,6 +462,73 @@ export interface PolicySnapshot {
   /** Number of coins the relative locks were counted over. */
   coins: number;
   has_timelocks: boolean;
+}
+
+// --- timelock alerts -------------------------------------------------------
+
+/** How near a timelock is near: under this much left. The core brings a
+    value out of bounds back within them. */
+export type Threshold = { unit: "days"; value: number } | { unit: "blocks"; value: number };
+
+/** The paths an alert follows: the first recovery path to open, or every
+    path a timelock holds back. */
+export type AlertPaths = "recovery" | "all";
+
+/** The timelock alerts of every wallet, mirroring `TimelockAlerts` in
+    gerfaut-core. Whether this device notifies is a preference. */
+export interface TimelockAlerts {
+  /** Also what the Policy page and the UTXO list show in amber. */
+  threshold: Threshold;
+  paths: AlertPaths;
+  /** A mark beside the wallet in the list. */
+  badge: boolean;
+  /** The wallet shown first in the list, its own place kept. */
+  on_top: boolean;
+  /** The days left at which a notice is said again, furthest first. */
+  reminders: number[];
+}
+
+/** A change to some of the alerts; what is left out keeps its value. */
+export type TimelockAlertsChange = Partial<TimelockAlerts>;
+
+/** What one wallet does its own way; it follows the settings for what
+    is left out. */
+export interface WalletTimelockAlerts {
+  /** Off, nothing is said of its timelocks outside its own pages. */
+  enabled: boolean;
+  threshold?: Threshold;
+  paths?: AlertPaths;
+}
+
+/** Where the path an alert is about stands. */
+export type TimelockStanding = { kind: "closing"; until: Remaining } | { kind: "open" };
+
+/** What brings a muted alert back: the reminder this many days before
+    the path opens, the path opening, or another coin coming near. */
+export type MutedUntil =
+  | { kind: "reminder"; days: number }
+  | { kind: "opening" }
+  | { kind: "another_coin" };
+
+/** One wallet whose timelocks are near, mirroring `TimelockAlert` in
+    gerfaut-core. */
+export interface TimelockAlert {
+  wallet_id: string;
+  /** The path as the Policy page names it. */
+  path: string;
+  role: BranchRole;
+  standing: TimelockStanding;
+  /** The coins the standing is true of, out of `of` coins in a block. */
+  coins: number;
+  of: number;
+  /** Whether the list marks the wallet, and whether it shows it first:
+      asked for in the settings, and not muted. */
+  badge: boolean;
+  on_top: boolean;
+  /** Until when it is muted; null or absent when it is not. */
+  muted?: MutedUntil | null;
+  /** The last sync, unix seconds: what the alert was read from. */
+  as_of: number;
 }
 
 /** A transaction a sync brought in for the first time. */
@@ -616,6 +687,9 @@ export interface Settings {
   /** What both apps keep with the same meaning; `app_prefs` holds what
       is this app's alone. */
   preferences: Preferences;
+  /** Absent while they are the defaults: everything off, and near under
+      thirty days. */
+  timelock_alerts?: TimelockAlerts;
 }
 
 // --- backup ---------------------------------------------------------------
@@ -691,6 +765,9 @@ export interface BackupPreview {
   /** The gap limit "apply node settings" would put in place, bounded
       as the restore bounds it. Null when the backup carries none. */
   gap_limit: number | null;
+  /** The timelock alerts "apply node settings" would put in place. Null
+      or absent when the backup carries none. */
+  timelock_alerts?: TimelockAlerts | null;
 }
 
 export interface ImportChoices {
@@ -857,6 +934,8 @@ export interface Preferences {
   /** Always one that quotes `fiat_currency`: the core sees to it. */
   price_source: PriceSource;
   notify_new_tx: boolean;
+  /** Whether this device says the timelocks that come near. */
+  notify_timelocks: boolean;
   explorer_ack: boolean;
 }
 
@@ -1385,6 +1464,17 @@ export const ipc = {
     invoke<void>("set_wallet_live_pinned", { id, pinned }),
   /** The listed wallets take that order; unlisted ones keep their slots. */
   reorderWallets: (ids: string[]) => invoke<void>("reorder_wallets", { ids }),
+  /** The wallets whose timelocks are near, the most pressing first;
+      none while nothing asks for them. */
+  timelockAlerts: (network: Network) => invoke<TimelockAlert[]>("timelock_alerts", { network }),
+  walletsWithTimelocks: (network: Network) =>
+    invoke<string[]>("wallets_with_timelocks", { network }),
+  setTimelockSettings: (change: TimelockAlertsChange) =>
+    invoke<TimelockAlerts>("set_timelock_settings", { change }),
+  setWalletTimelockAlerts: (id: string, alerts: WalletTimelockAlerts) =>
+    invoke<void>("set_wallet_timelock_alerts", { id, alerts }),
+  muteTimelockAlert: (id: string, muted: boolean) =>
+    invoke<void>("mute_timelock_alert", { id, muted }),
   getSettings: () => invoke<Settings>("get_settings"),
   publicServers: (network: Network) =>
     invoke<PublicServer[]>("public_servers", { network }),

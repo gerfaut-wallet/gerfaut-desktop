@@ -3,7 +3,7 @@ import { AlertTriangle, Info } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-type Tone = "alert" | "info";
+type Tone = "alert" | "info" | "neutral";
 
 /** A note that says how much what follows matters, before it is read.
  *
@@ -20,6 +20,9 @@ type Tone = "alert" | "info";
  *    script type, an OP_RETURN in a transaction, a raised gap limit
  *    that only applies on the next sync. Nothing is at risk; something
  *    is simply good to know before going on.
+ *
+ *  - `neutral` (grey) — a note the person silenced, still there for the
+ *    way back.
  *
  *  Neither, when the text changes no decision: that is a hint under the
  *  field, and it needs no panel at all.
@@ -58,14 +61,15 @@ export function Notice({
   return (
     <div
       role={role}
+      data-tone={tone}
       className={clsx(
         // In dark the tinted surfaces collapse onto the card ramp, so
         // the same tokens give coloured text on the surface with no
         // tint, as the system asks.
         "flex items-start gap-2.5 rounded-md border p-3",
-        alert
-          ? "border-alert/25 bg-alert-surface text-alert"
-          : "border-pending/25 bg-pending-surface text-pending",
+        tone === "alert" && "border-alert/25 bg-alert-surface text-alert",
+        tone === "info" && "border-pending/25 bg-pending-surface text-pending",
+        tone === "neutral" && "border-border bg-sunken text-muted",
         className,
       )}
     >

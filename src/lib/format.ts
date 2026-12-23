@@ -114,7 +114,7 @@ const MONTH = 30 * DAY;
 const YEAR = 365 * DAY;
 
 /** `3` + `"block"` -> "3 blocks", `1` -> "1 block". */
-function counted(count: number, unit: string): string {
+export function counted(count: number, unit: string): string {
   return `${groupThousands(String(count))} ${unit}${count === 1 ? "" : "s"}`;
 }
 
@@ -144,6 +144,15 @@ export function durationWords(seconds: number): string {
   }
   const head = counted(years, "year");
   return months === 0 ? head : `${head} ${counted(months, "month")}`;
+}
+
+/** What is left before a timelock opens, in the words of the core's
+    notifications: as `durationWords`, but counted in days however many
+    there are, so the list, the Policy note and the notification of one
+    alert give the same number. */
+export function timeLeftWords(seconds: number): string {
+  if (seconds < DAY) return durationWords(seconds);
+  return counted(Math.round(seconds / DAY), "day");
 }
 
 /** "about 10 days", "about 1 year 2 months": an estimate, said as one.

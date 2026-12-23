@@ -294,7 +294,8 @@ function coinsPhrase(unlocked: number, total: number): string {
 }
 
 /** The state pill of a branch: tone, glyph and words. The tone is the
-    core's — Lichen when open, Ambre under thirty days, neutral before —
+    core's — Lichen when open, Ambre under the threshold of the timelock
+    alerts, neutral before —
     and the glyph and the words say it without the colour. */
 export function branchStatus(branch: PolicyBranch): BranchStatus {
   const { state, tone } = branch;

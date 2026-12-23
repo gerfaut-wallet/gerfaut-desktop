@@ -5,7 +5,7 @@
 // when the list comes back from the vault.
 
 import { useMemo, useState } from "react";
-import type { WalletMeta } from "../lib/ipc";
+import type { TimelockAlert, WalletMeta } from "../lib/ipc";
 import { sortByIds } from "../lib/reorder";
 import { useReorderWallets } from "./queries";
 
@@ -30,4 +30,20 @@ export function useWalletOrder(wallets: WalletMeta[]): {
   };
 
   return { shown, reorder };
+}
+
+/** The list as the switcher shows it: the wallets a timelock alert
+    raises, the most pressing first as the core has them, then the others
+    in the order chosen by hand. A view: only `rest` is ever moved and
+    handed to `reorder`, so a raised wallet keeps its own place and is
+    back in it once the alert is over. */
+export function raisedFirst(
+  wallets: WalletMeta[],
+  alerts: TimelockAlert[],
+): { raised: WalletMeta[]; rest: WalletMeta[] } {
+  const raised = alerts
+    .filter((alert) => alert.on_top)
+    .map((alert) => wallets.find((wallet) => wallet.id === alert.wallet_id))
+    .filter((wallet) => wallet !== undefined);
+  return { raised, rest: wallets.filter((wallet) => !raised.includes(wallet)) };
 }

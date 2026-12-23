@@ -11,6 +11,7 @@ import { NetworkSection } from "./settings/NetworkSection";
 import { NotificationsSection } from "./settings/NotificationsSection";
 import { SecuritySection } from "./settings/SecuritySection";
 import { SettingsNav } from "./settings/SettingsNav";
+import { TimelockAlertsCard } from "./settings/TimelockAlertsCard";
 import { WalletsSection } from "./settings/WalletsSection";
 
 /** Settings, one section at a time. The sub-navigation picks it and
@@ -32,7 +33,12 @@ export function SettingsView({
     network: <NetworkSection settings={settings} />,
     wallets: <WalletsSection wallets={wallets} gapLimit={settings.gap_limit} />,
     security: <SecuritySection lock={settings.app_lock} />,
-    notifications: <NotificationsSection settings={settings} />,
+    notifications: (
+      <>
+        <NotificationsSection settings={settings} />
+        <TimelockAlertsCard settings={settings} wallets={wallets} />
+      </>
+    ),
     backup: <BackupSection activeNetwork={settings.active_network} />,
     about: <AboutSection />,
   };

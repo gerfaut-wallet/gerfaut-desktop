@@ -4,8 +4,15 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PRIVATE_KEY_NOT_A_BACKUP } from "../lib/ipc";
-import type { BackupPreview, BackupWalletPreview, ImportReport, WalletMeta } from "../lib/ipc";
+import type {
+  BackupPreview,
+  BackupWalletPreview,
+  ImportReport,
+  TimelockAlerts,
+  WalletMeta,
+} from "../lib/ipc";
 import { useUi } from "../state/store";
+import { coreCase } from "../test/core";
 import { BackupExportModal, BackupRestoreModal } from "./BackupModals";
 
 // The file dialogs open on the Rust side: a test answers the command
@@ -827,6 +834,40 @@ describe("restoring a backup", () => {
     expect(screen.getByText("node.example").closest("dd")).not.toHaveTextContent(/in the clear/);
     expect(screen.getByText(/reached without TLS/)).toBeInTheDocument();
     expect(screen.getByText("Gap limit").nextSibling).toHaveTextContent("500");
+  });
+
+  it("says the timelock alerts it would put in place, when the backup carries some", async () => {
+    const alerts = coreCase<TimelockAlerts>("TimelockAlerts", "chosen");
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return {
+            ...PREVIEW,
+            backends: [],
+            electrum_hosts: [],
+            gap_limit: null,
+            timelock_alerts: alerts,
+          };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText("Savings");
+
+    expect(
+      screen.getByText(/Replaces your backend choice, gap limit and timelock alerts/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Timelock alerts").nextSibling).toHaveTextContent(
+      "under 60 days · recovery only · marked in the wallet list · moved to the top",
+    );
   });
 
   /** A wallet the core would refuse, two descriptors of two wallets
