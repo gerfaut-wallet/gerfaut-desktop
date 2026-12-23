@@ -9,6 +9,7 @@ import { Notice } from "../../components/Notice";
 import { ScanQrModal } from "../../components/ScanQrModal";
 import { Select } from "../../components/Select";
 import { OnionIcon } from "../../components/icons/OnionIcon";
+import { CardFoot } from "../../components/Strip";
 import { NETWORK_LABEL, groupThousands } from "../../lib/format";
 import { PRIVATE_KEY_NOT_A_SERVER, ipc, isKind, materialRefusal } from "../../lib/ipc";
 import type { BackendCheck, BackendConfig, Network, PublicServer, Settings } from "../../lib/ipc";
@@ -672,7 +673,7 @@ export function BackendSection({
             machine and the server reads the addresses being watched.
           </p>
         )}
-        <div className="mt-4">
+        <CardFoot>
           <Button
             ref={saveButton}
             variant="primary"
@@ -698,7 +699,7 @@ export function BackendSection({
               void testBackend(network, testedBackend(stored, servers.data));
             }}
           />
-        </div>
+        </CardFoot>
         <ScanQrModal
           caption="Point the camera at the QR code your node prints beside its Electrum or Esplora app."
           privateKey={PRIVATE_KEY_NOT_A_SERVER}

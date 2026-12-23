@@ -149,7 +149,7 @@ export function WalletsSection({
       icon={<WalletIcon size={20} strokeWidth={1.5} />}
       title="Wallets"
     >
-      <div className="mb-4 border-b border-border pb-4">
+      <div className="border-b border-border/60 pb-4">
         <SettingRow
           title="Gap limit"
           hint="How many unused addresses Gerfaut scans past the last used one. Rescan a wallet to look again from its first address."
@@ -166,7 +166,7 @@ export function WalletsSection({
       ) : (
         // The line lives beside the list, not in it: a list holds items only.
         <div className="relative">
-          <ul ref={drag.listRef} className="flex flex-col gap-2">
+          <ul ref={drag.listRef} className="-mx-3 flex flex-col">
             {shown.map((wallet, index) => {
               const single = wallet.kind.type === "single_address";
               const coverage = coverageOf(live.data?.status, wallet.id);
@@ -180,13 +180,14 @@ export function WalletsSection({
                   {...drag.rowProps(index)}
                   className={clsx(
                     // The grip's glyph then starts where a row without one starts.
-                    "group rounded-md border border-border bg-surface py-3 pr-4",
-                    movable ? "pl-1" : "pl-4",
+                    "group relative rounded-md bg-surface py-3 pr-3",
+                    "after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-border/60 last:after:hidden",
+                    movable ? "pl-0" : "pl-3",
                     // Lifted, it is the one thing that floats: its own surface
                     // and the overlay shadow, taken and given back at the
                     // state pace.
                     "transition-shadow duration-base",
-                    dragging && "relative z-10 shadow-overlay",
+                    dragging && "z-10 shadow-overlay after:hidden",
                   )}
                 >
                   {/* The name takes the room there is, and the actions go
@@ -289,7 +290,7 @@ export function WalletsSection({
                       )}
                     </span>
                     {renaming?.id !== wallet.id && confirmRemove !== wallet.id && (
-                      <span className="relative ml-auto flex shrink-0 flex-wrap items-center gap-1">
+                      <span className="relative ml-auto flex shrink-0 flex-wrap items-center gap-2">
                         {movable && (
                           // Shown under the pointer or the focus, out of
                           // the line: kept in it while hidden, the two
@@ -298,7 +299,7 @@ export function WalletsSection({
                           // when they show.
                           <span
                             className={clsx(
-                              "absolute right-full top-1/2 flex -translate-y-1/2 items-center gap-1 pr-1",
+                              "absolute right-full top-1/2 flex -translate-y-1/2 items-center gap-1 pr-2",
                               "pointer-events-none opacity-0 transition-opacity",
                               "group-focus-within:pointer-events-auto group-focus-within:opacity-100",
                               "group-hover:pointer-events-auto group-hover:opacity-100",
@@ -325,8 +326,11 @@ export function WalletsSection({
                           size="sm"
                           icon={ScanSearch}
                           disabled={rescanning !== null && rescanning !== wallet.id}
+                          // Its glyph turns; the longer word is for a
+                          // screen reader, so the three buttons keep the
+                          // width of their own words.
                           busy={rescanning === wallet.id}
-                          busyLabel="Rescanning…"
+                          aria-label={rescanning === wallet.id ? "Rescanning…" : undefined}
                           onClick={() => {
                             setRescanning(wallet.id);
                             void rescan

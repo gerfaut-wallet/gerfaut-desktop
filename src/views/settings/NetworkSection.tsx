@@ -1,6 +1,7 @@
 import { Check, Globe } from "lucide-react";
 import { clsx } from "clsx";
 import { useState } from "react";
+import { CardFoot } from "../../components/Strip";
 import type { Settings } from "../../lib/ipc";
 import { useSetActiveNetwork, useSetBackend } from "../../state/queries";
 import { useUi } from "../../state/store";
@@ -40,13 +41,15 @@ export function NetworkSection({ settings }: { settings: Settings }) {
                   }
                 }}
                 className={clsx(
-                  "cursor-pointer rounded-md border p-3 text-left transition-colors",
+                  // A flex column: a button centres what it holds, and the
+                  // name of a card with one line less would sit lower.
+                  "flex cursor-pointer flex-col rounded-md border p-3 text-left transition-colors",
                   selected
                     ? "border-primary bg-sunken"
                     : "border-border hover:bg-sunken/60",
                 )}
               >
-                <span className="flex items-center justify-between">
+                <span className="flex w-full items-center justify-between">
                   <span
                     className={clsx(
                       "font-ui text-sm font-medium",
@@ -67,9 +70,11 @@ export function NetworkSection({ settings }: { settings: Settings }) {
           })}
         </div>
         <SaveFailure error={failure} />
-        <p className="mt-3 font-ui text-xs text-muted">
-          Only wallets on the selected network are shown.
-        </p>
+        <CardFoot>
+          <p className="font-ui text-xs text-muted">
+            Only wallets on the selected network are shown.
+          </p>
+        </CardFoot>
       </SectionCard>
 
       <BackendSection

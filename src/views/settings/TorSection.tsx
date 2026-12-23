@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { OnionIcon } from "../../components/icons/OnionIcon";
+import { CardFoot } from "../../components/Strip";
 import type { TorMode, TorRoute, TorSettings, TorStatus } from "../../lib/ipc";
 import { ipc, plainMessage } from "../../lib/ipc";
 import { torLine } from "../../lib/torLine";
@@ -224,17 +225,17 @@ export function TorSection({ tor }: { tor: TorSettings }) {
             </p>
           )}
 
-          <div>
-            <Button
-              variant="primary"
-              busy={connect.isPending}
-              busyLabel="Connecting…"
-              onClick={() => connect.mutate()}
-            >
-              Test the connection
-            </Button>
-          </div>
         </div>
+        <CardFoot>
+          <Button
+            variant="primary"
+            busy={connect.isPending}
+            busyLabel="Connecting…"
+            onClick={() => connect.mutate()}
+          >
+            Test the connection
+          </Button>
+        </CardFoot>
       </SectionCard>
       {note && (
         // Under the card it is about, not inside it.
