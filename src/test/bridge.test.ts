@@ -845,6 +845,8 @@ const errorCode: Schema<ErrorCode> = literal(
   "false_proof",
   "broadcast",
   "backend_unavailable",
+  "broadcast_unanswered",
+  "broadcast_unsent",
   "descriptor",
   "tor",
   "internal",

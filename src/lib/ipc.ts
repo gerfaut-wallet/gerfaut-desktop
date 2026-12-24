@@ -1329,6 +1329,11 @@ export interface CommandError {
     | "descriptor"
     | "tor"
     /** The app is locked: the vault answers nothing until a secret
+    /** A transaction handed to a server that gave no verdict on it: it
+        may be on the network. */
+    | "broadcast_unanswered"
+    /** No server took a transaction, and none may have it. */
+    | "broadcast_unsent"
         goes through. */
     | "locked"
     /** The system refused to post a notification. */

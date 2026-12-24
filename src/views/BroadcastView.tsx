@@ -122,6 +122,31 @@ export async function fileToInput(file: File): Promise<string> {
 export const UNREADABLE_TRANSACTION =
   "This is not a transaction Gerfaut can read. Paste a signed transaction in hex, or a PSBT.";
 
+/** How a send that failed is named: refused, maybe gone, or not sent.
+    Only a failure known to come before any server had the transaction
+    says it was not sent; one nobody can place counts as maybe gone, the
+    reading that never leads to paying twice. */
+function sendFailureWords(error: unknown): { headline: string; advice?: string } {
+  if (isKind(error, "broadcast")) return { headline: "The network refused this transaction." };
+  const unsent = (
+    [
+      "broadcast_unsent",
+      "backend_unavailable",
+      "tor",
+      "invalid_input",
+      "private_material",
+      "network_mismatch",
+      "locked",
+    ] as const
+  ).some((kind) => isKind(error, kind));
+  if (unsent) return { headline: "This transaction was not sent." };
+  return {
+    headline: "This transaction may have been sent.",
+    advice:
+      "No server said whether it took it. Sync before you pay again. Broadcasting this same transaction again is safe.",
+  };
+}
+
 /** A refusal to read the input, said under the field. */
 interface InputRefusal {
   headline: string;
@@ -231,6 +256,8 @@ export function BroadcastView({ network }: { network: Network }) {
           : { headline: sentence(errorMessage(refusal.error)) };
   const refused = flow.phase === "ready" && flow.refusal ? errorMessage(flow.refusal) : null;
   const broadcastError = refused && masked ? maskFigures(refused) : refused;
+  const sendFailure =
+    flow.phase === "ready" && flow.refusal ? sendFailureWords(flow.refusal) : null;
   /** What the transaction does, once the core has read it. */
   const read = flow.phase === "ready" || flow.phase === "sending" || flow.phase === "sent"
     ? flow.preview
@@ -259,11 +286,13 @@ export function BroadcastView({ network }: { network: Network }) {
         {read && !sent && (
           <>
             <PreviewCard preview={read} network={network} />
-            {/* A node that says no risks neither funds nor privacy —
-                but nothing else on the page says the send failed. */}
-            {broadcastError && (
+            {/* Nothing else on the page says the send failed. */}
+            {sendFailure && broadcastError && (
               <Notice tone="info" role="alert" className="animate-swap">
-                <span className="font-medium">The network refused this transaction.</span>
+                <span className="font-medium">{sendFailure.headline}</span>
+                {sendFailure.advice && (
+                  <span className="mt-0.5 block text-pretty">{sendFailure.advice}</span>
+                )}
                 <span className="selectable mt-0.5 block break-words font-data text-xs text-muted">
                   <MaskedWords text={broadcastError} />
                 </span>
