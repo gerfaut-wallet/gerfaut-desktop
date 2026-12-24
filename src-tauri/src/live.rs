@@ -297,18 +297,18 @@ impl ServerId for notify_rust::NotificationHandle {
     }
 }
 
-/// The notices of this run still on the server: one per payment and one
-/// per wallet about its timelocks, which a later notice replaces, and
-/// the lines that count the rest of a sync, each with the wallet it is
-/// about.
+/// The notices of this run still on the server: one per payment, and two
+/// per wallet about its timelocks at most, the one that presses and the
+/// one beside it, each replaced by a later notice of its kind; and the
+/// lines that count the rest of a sync, each with the wallet it is about.
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
     payments: HashMap<NoticeId, H>,
     /// The payments whose notice tells an amount.
     amounts: HashSet<NoticeId>,
-    /// By wallet id.
-    timelocks: HashMap<String, H>,
+    /// By wallet id, and whether it stands beside a more pressing one.
+    timelocks: HashMap<(String, bool), H>,
     lines: Vec<(String, H)>,
 }
 
@@ -337,7 +337,7 @@ impl<H: ServerId> Shown<H> {
         match notice.kind {
             NoticeKind::Timelock => self
                 .timelocks
-                .get(notice.wallet_id.as_ref()?)
+                .get(&(notice.wallet_id.clone()?, notice.beside))
                 .map(ServerId::server_id),
             NoticeKind::Transaction | NoticeKind::Dropped => self.server_id(notice.id.as_ref()?),
         }
@@ -348,10 +348,11 @@ impl<H: ServerId> Shown<H> {
     fn keep(&mut self, notice: Notice, handle: H) {
         match (notice.kind, notice.wallet_id) {
             (NoticeKind::Timelock, Some(wallet_id)) => {
-                if self.timelocks.len() >= MAX_SHOWN && !self.timelocks.contains_key(&wallet_id) {
+                let place = (wallet_id, notice.beside);
+                if self.timelocks.len() >= MAX_SHOWN && !self.timelocks.contains_key(&place) {
                     self.timelocks.clear();
                 }
-                self.timelocks.insert(wallet_id, handle);
+                self.timelocks.insert(place, handle);
             }
             (_, wallet_id) => {
                 let told = notice.id.clone().filter(|_| tells_amount(&notice.body));
@@ -379,7 +380,9 @@ impl<H: ServerId> Shown<H> {
         self.payments = kept;
         self.amounts.retain(|id| id.wallet_id != wallet_id);
         closing.extend(gone.into_values());
-        closing.extend(self.timelocks.remove(wallet_id));
+        for beside in [false, true] {
+            closing.extend(self.timelocks.remove(&(wallet_id.to_owned(), beside)));
+        }
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
             .into_iter()
             .partition(|(wallet, _)| wallet == wallet_id);
@@ -456,7 +459,9 @@ fn tells_amount(body: &str) -> bool {
 /// Posts through the notification plugin. On macOS nothing posted from
 /// here replaces a notification: the plugin drops the id on the desktop,
 /// and the library under it takes none. The pending notice of a payment
-/// stays in the system's list beside its confirmation there.
+/// stays in the system's list beside its confirmation there. Nor does it
+/// say whether the system took one: it answers before it is posted. A
+/// path that opened is then taken as said once handed over.
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     if app.state::<AppState>().live.withholds(&notice.body) {
@@ -1137,6 +1142,8 @@ mod tests {
             kind,
             id,
             wallet_id: wallet_id.map(str::to_owned),
+            opened: Vec::new(),
+            beside: false,
         }
     }
 
@@ -1173,10 +1180,20 @@ mod tests {
         shown.keep(more.clone(), Shows(9));
         assert_eq!(shown.replaced_by(&more), None);
 
+        // One that can wait stands beside the one that presses.
+        let waits = Notice {
+            beside: true,
+            ..timelock("w1")
+        };
+        assert_eq!(shown.replaced_by(&waits), None);
+        shown.keep(waits.clone(), Shows(6));
+        assert_eq!(shown.replaced_by(&waits), Some(6));
+        assert_eq!(shown.replaced_by(&timelock("w1")), Some(4));
+
         // Removed, the wallet takes its notices along.
         let mut closing = shown.forget_wallet("w1");
         closing.sort_by_key(|handle| handle.0);
-        assert_eq!(closing, vec![Shows(1), Shows(4)]);
+        assert_eq!(closing, vec![Shows(1), Shows(4), Shows(6)]);
         assert_eq!(shown.replaced_by(&timelock("w1")), None);
         assert_eq!(shown.replaced_by(&timelock("w2")), Some(3));
 
@@ -1383,6 +1400,8 @@ mod tests {
                 kind: NoticeKind::Transaction,
                 id: Some(id.clone()),
                 wallet_id: Some(wallet.id.clone()),
+                opened: Vec::new(),
+                beside: false,
             }]
         );
 
@@ -1395,6 +1414,8 @@ mod tests {
                 kind: NoticeKind::Transaction,
                 id: Some(id.clone()),
                 wallet_id: Some(wallet.id.clone()),
+                opened: Vec::new(),
+                beside: false,
             }]
         );
 
@@ -1492,6 +1513,8 @@ mod tests {
                 wallet_id: Some("w".to_owned()),
                 title: "Savings".to_owned(),
                 body: body.to_owned(),
+                opened: Vec::new(),
+                beside: false,
             };
             shown.keep(notice, Shows(server_id));
         };

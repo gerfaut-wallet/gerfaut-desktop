@@ -7,7 +7,8 @@
 //! its pending notice. Here a notice about a payment carries a tag
 //! drawn from its [`NoticeId`], and the next notice of that payment
 //! replaces it, as the id does on Linux. A notice about the timelocks of
-//! a wallet carries a tag of that wallet's own, for the same reason.
+//! a wallet carries a tag of that wallet's own, for the same reason, and
+//! another when it goes beside one that presses more.
 //!
 //! The tag names the payment without saying which: a keyed hash of the
 //! wallet and the txid, under a key drawn when the process starts.
@@ -54,10 +55,10 @@ impl Tags {
     /// which takes no one's place.
     pub(crate) fn for_notice(&self, notice: &Notice) -> Option<String> {
         match notice.kind {
-            NoticeKind::Timelock => notice
-                .wallet_id
-                .as_ref()
-                .map(|wallet_id| format!("{:016x}", self.key.hash_one(("timelock", wallet_id)))),
+            NoticeKind::Timelock => notice.wallet_id.as_ref().map(|wallet_id| {
+                let place = ("timelock", wallet_id, notice.beside);
+                format!("{:016x}", self.key.hash_one(place))
+            }),
             NoticeKind::Transaction | NoticeKind::Dropped => {
                 notice.id.as_ref().map(|id| self.of(id))
             }
@@ -178,6 +179,8 @@ mod tests {
             kind,
             id,
             wallet_id: wallet_id.map(str::to_owned),
+            opened: Vec::new(),
+            beside: false,
         };
         let tags = Tags::default();
         let of =
@@ -186,6 +189,12 @@ mod tests {
         assert_eq!(of("w1").as_ref(), Some(&tag));
         assert_ne!(of("w2").as_ref(), Some(&tag));
         assert_eq!(tag.len(), 16);
+        // One that can wait does not take the place of one that presses.
+        let waits = Notice {
+            beside: true,
+            ..notice(NoticeKind::Timelock, None, Some("w1"))
+        };
+        assert_ne!(tags.for_notice(&waits).unwrap(), tag);
 
         let payment = notice(NoticeKind::Transaction, Some(id("w1", "aa")), Some("w1"));
         assert_eq!(tags.for_notice(&payment), Some(tags.of(&id("w1", "aa"))));
