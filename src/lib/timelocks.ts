@@ -106,6 +106,17 @@ export function mutedWords(until: MutedUntil): string {
   }
 }
 
+/** The alerts of its own a wallet comes back with from a backup, where
+    nothing on this device chose them. */
+export function ownAlertsWords(own: WalletTimelockAlerts): string {
+  if (!own.enabled) return "Comes back with its timelock alerts off.";
+  const chosen = [
+    own.threshold ? `under ${thresholdWords(own.threshold)}` : null,
+    own.paths ? (own.paths === "recovery" ? "recovery only" : "all paths") : null,
+  ].filter((part) => part !== null);
+  return `Comes back with timelock alerts of its own: ${chosen.join(", ")}.`;
+}
+
 /** The alerts a backup would put in place, in a line: what near means,
     then what is turned on. */
 export function alertsSummary(alerts: TimelockAlerts): string {
