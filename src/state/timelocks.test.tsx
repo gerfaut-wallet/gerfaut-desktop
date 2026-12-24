@@ -133,10 +133,10 @@ describe("the switcher", () => {
     renderIn(<Rail />);
     await userEvent.setup().click(await switcher());
     const near = await screen.findByRole("menuitemradio", { name: /Bravo.*Recovery opens in about 12 days/ });
-    expect(within(near).getByText("≈ 12 days")).toBeInTheDocument();
+    expect(within(near).getByText("Recovery opens in about 12 days")).toBeInTheDocument();
     expect(near.querySelector("[data-glyph='clock']")).not.toBeNull();
     const open = screen.getByRole("menuitemradio", { name: /Charlie.*Recovery is open/ });
-    expect(within(open).getByText("Open")).toBeInTheDocument();
+    expect(within(open).getByText("Recovery is open")).toBeInTheDocument();
     expect(open.querySelector("[data-glyph='lock-open']")).not.toBeNull();
     // Marked, not raised.
     expect(names()).toEqual(["Alpha", "Bravo", "Charlie"]);
@@ -151,8 +151,12 @@ describe("the switcher", () => {
         "Recovery opens in about 12 days. Another wallet has a timelock alert",
       ),
     );
-    expect(within(button).getByText("≈ 12 days")).toBeInTheDocument();
-    expect(button.querySelector("[data-timelock-other]")).not.toBeNull();
+    // Each line says whose it is: this wallet's stands alone, the other
+    // one's under its name.
+    const line = (whose: string) =>
+      button.querySelector<HTMLElement>(`[data-timelock-line="${whose}"]`);
+    expect(line("own")).toHaveTextContent(/^Recovery opens in about 12 days$/);
+    expect(line("other")).toHaveTextContent(/^BravoRecovery opens in about 12 days$/);
   });
 
   it("does not count the active wallet as another one", async () => {
@@ -162,7 +166,8 @@ describe("the switcher", () => {
     await waitFor(() =>
       expect(button).toHaveAccessibleDescription("Recovery opens in about 12 days"),
     );
-    expect(button.querySelector("[data-timelock-other]")).toBeNull();
+    expect(button.querySelector('[data-timelock-line="own"]')).not.toBeNull();
+    expect(button.querySelector('[data-timelock-line="other"]')).toBeNull();
   });
 
   it("keeps the glyph at the corner of the icon when folded", async () => {

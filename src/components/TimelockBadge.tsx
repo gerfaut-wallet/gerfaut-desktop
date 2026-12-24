@@ -21,26 +21,27 @@ export function TimelockGlyph({ alert, size }: { alert: TimelockAlert; size: num
   );
 }
 
-/** A near timelock beside a wallet's balance: the glyph and the time
-    left, with no ground of its own. Amber when open too: the Policy page
-    states that a path is open, a list asks to go and see. The whole
-    sentence is there for the pointer and a screen reader. */
+/** A near timelock under a wallet's balance, in a list: the glyph and
+    the sentence, which path and when, with no ground of its own. Amber
+    when open too: the Policy page states that a path is open, a list
+    asks to go and see. */
 export function TimelockMark({ alert }: { alert: TimelockAlert }) {
   const words = alertWords(alert);
   return (
     <span
       title={words}
       data-timelock-mark={alert.standing.kind}
-      className="tabular relative inline-flex shrink-0 items-center gap-1 text-[11px] text-pending"
+      className="tabular flex min-w-0 items-center gap-1 text-[11px] leading-4 text-pending"
     >
       <TimelockGlyph alert={alert} size={12} />
-      <span aria-hidden>{markWords(alert)}</span>
-      <span className="sr-only">{words}</span>
+      <span className="truncate">{words}</span>
     </span>
   );
 }
 
-/** The same as a pill, beside the name in Settings › Wallets. */
+/** The same as a pill, beside the name in Settings › Wallets, where the
+    line is short: the time left, and the whole sentence for the pointer
+    and a screen reader. */
 export function TimelockPill({ alert }: { alert: TimelockAlert }) {
   const words = alertWords(alert);
   return (

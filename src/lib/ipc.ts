@@ -93,6 +93,14 @@ export interface BalanceSnapshot {
   pending_net_sats: number | null;
 }
 
+/** The transactions not yet in a block, as they move what the wallets
+    of one network hold together: those that bring coins in, and those
+    that take coins out, fees included. */
+export interface PendingTotal {
+  incoming_sats: number;
+  outgoing_sats: number;
+}
+
 /** What the wallets of one network hold together, mirroring
     `TotalBalance` in gerfaut-core: every coin counted once, even when
     two wallets watch it. */
@@ -102,6 +110,9 @@ export interface TotalBalance {
   wallets: number;
   /** Wallets never synced, which add nothing yet. */
   unsynced: number;
+  /** What of `total_sats` is not in a block yet. Null once everything
+      is settled. */
+  pending: PendingTotal | null;
 }
 
 export interface SyncStamp {
@@ -1071,6 +1082,9 @@ export type TxSeverity = "alert" | "info";
 export interface TxWarning {
   kind: TxWarningKind;
   message: string;
+  /** The same caution with its amounts hidden, for a screen that hides
+      them. Null when `message` tells none. */
+  masked_message: string | null;
   /** The tone to read it in, derived from `kind` by the core. A screen
       takes it as given: a kind added later must not fall through a
       hand-written table into a tone nobody chose. */

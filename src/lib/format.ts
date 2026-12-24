@@ -99,6 +99,40 @@ export function formatTimestamp(unixSeconds: number): string {
   return `${MONTHS[local.getMonth()]} ${day}, ${local.getFullYear()}, ${hour}:${minute}`;
 }
 
+const FULL_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** The calendar month a moment falls in, local time: an ordinal that
+    compares, the words a list is parted by, "March 2030", the day of
+    the moment in it and how many days it has. */
+export function monthOf(unixSeconds: number): {
+  ordinal: number;
+  label: string;
+  day: number;
+  days: number;
+} {
+  const local = new Date(unixSeconds * 1000);
+  return {
+    ordinal: local.getFullYear() * 12 + local.getMonth(),
+    label: `${FULL_MONTHS[local.getMonth()]} ${local.getFullYear()}`,
+    day: local.getDate(),
+    // The day before the first of the next month.
+    days: new Date(local.getFullYear(), local.getMonth() + 1, 0).getDate(),
+  };
+}
+
 /** A day alone, local time, in the same voice as `formatTimestamp`:
     "Mar 17, 2030". For a lock that names a date rather than a moment. */
 export function formatDate(unixSeconds: number): string {
@@ -210,6 +244,25 @@ export const MASKED = "•••••";
 /** What a screen reader hears in place of a masked amount, the same
     words as the Android app. */
 export const MASKED_SPOKEN = "Hidden amount";
+
+/** What a node answers a transaction with, its figures hidden: a refusal
+    quotes the fee it was offered and the one it wants. The reason stays,
+    and so do the names that hold a digit, and the figures of a server
+    that never answered: a delay, an HTTP status, an error code. What
+    comes before the node's words is ours, and names the server. */
+export function maskFigures(refusal: string): string {
+  const said = "refused the transaction: ";
+  const found = refusal.indexOf(said);
+  const at = found < 0 ? 0 : found + said.length;
+  const words = refusal.slice(at);
+  return (
+    refusal.slice(0, at) +
+    words.replace(
+      /(\bwithin \d+ s(?:econds)?\b|\bHTTP \d{3}\b|\bos error \d+\b)|(^|[^\w.:-])\d+(?:\.\d+)?(?!\w|[.:-]\w)/g,
+      (_, fault?: string, before?: string) => fault ?? `${before}${MASKED}`,
+    )
+  );
+}
 
 /** In the place of a figure nobody has yet: a wallet that never synced. */
 export const UNKNOWN = "—";

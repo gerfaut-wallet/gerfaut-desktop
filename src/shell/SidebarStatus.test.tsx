@@ -31,6 +31,7 @@ const total = (over: Partial<TotalBalance>): TotalBalance => ({
   total_sats: 0,
   wallets: 1,
   unsynced: 0,
+  pending: null,
   ...over,
 });
 

@@ -1,6 +1,7 @@
 import { Archive, Download, Upload } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/Button";
+import { CardFoot } from "../../components/Strip";
 import type { Network } from "../../lib/ipc";
 import { useWallets } from "../../state/queries";
 import { BackupExportModal, BackupRestoreModal } from "../BackupModals";
@@ -27,14 +28,16 @@ export function BackupSection({ activeNetwork }: { activeNetwork: Network }) {
       </p>
       {/* Exporting is the habit, restoring happens once on a new device:
           one filled action, its counterpart beside it. */}
-      <div className="mt-4 flex gap-2">
-        <Button variant="primary" onClick={() => setExporting(true)} icon={Upload}>
-          Export…
-        </Button>
-        <Button variant="secondary" onClick={() => setRestoring(true)} icon={Download}>
-          Restore…
-        </Button>
-      </div>
+      <CardFoot>
+        <div className="flex gap-2">
+          <Button variant="primary" onClick={() => setExporting(true)} icon={Upload}>
+            Export…
+          </Button>
+          <Button variant="secondary" onTint="strip" onClick={() => setRestoring(true)} icon={Download}>
+            Restore…
+          </Button>
+        </div>
+      </CardFoot>
 
       <BackupExportModal
         open={exporting}

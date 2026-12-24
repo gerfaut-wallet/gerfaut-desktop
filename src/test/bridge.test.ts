@@ -112,11 +112,16 @@ const balanceSnapshot = object<ipc.BalanceSnapshot>("BalanceSnapshot")({
   total: num,
   pending_net_sats: nullable(num),
 });
+const pendingTotal = object<ipc.PendingTotal>("PendingTotal")({
+  incoming_sats: num,
+  outgoing_sats: num,
+});
 const totalBalance = object<ipc.TotalBalance>("TotalBalance")({
   network,
   total_sats: num,
   wallets: num,
   unsynced: num,
+  pending: nullable(pendingTotal),
 });
 const syncStamp = object<ipc.SyncStamp>("SyncStamp")({ at: num, tip_height: num, backend: str });
 // The picker's own list, so the core's file holds it to every id, both ways.
@@ -695,6 +700,7 @@ const txSeverity: Schema<ipc.TxSeverity> = literal("TxSeverity", "alert", "info"
 const txWarning = object<ipc.TxWarning>("TxWarning")({
   kind: txWarningKind,
   message: str,
+  masked_message: nullable(str),
   severity: txSeverity,
   blocking: bool,
 });

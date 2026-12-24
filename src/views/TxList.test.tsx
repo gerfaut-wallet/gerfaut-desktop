@@ -54,6 +54,15 @@ describe("TxList", () => {
     expect(names[2]).toMatch(/^Sent, .*0\.04213577 BTC, 3 of 6 confirmations, /);
   });
 
+  /** Every row carries its txid beside its direction; one that waits
+      has no date, and the column says so rather than lend it another. */
+  it("names each row by its txid, and leaves a waiting one no date", () => {
+    renderList(TXS);
+    const [waiting, settled] = screen.getAllByRole("button");
+    expect(waiting).toHaveTextContent(/Sent33333333…33333333—/);
+    expect(settled).toHaveTextContent(/11111111…11111111[A-Z][a-z]{2} \d{2}, \d{4}/);
+  });
+
   /** One row in the tab order; the arrows walk the rest, and Enter
       opens the row that has the focus. */
   it("walks the rows with the arrows and opens one with Enter", async () => {
@@ -92,5 +101,45 @@ describe("TxList", () => {
     expect(settled.querySelector("[data-glyph='check']")).not.toBe(null);
     expect(settled.querySelector("[data-tone]")).toBe(null);
     expect(settled).toHaveTextContent("Confirmed");
+  });
+});
+
+describe("the months of a history", () => {
+  const at = (year: number, month: number, day: number, hour = 12) =>
+    new Date(year, month - 1, day, hour).getTime() / 1000;
+  const on = (n: number, timestamp: number): TxSummary => ({
+    ...tx(n, 1_000 * n, 12),
+    status: { state: "confirmed", height: 200_000 - n, timestamp },
+  });
+  /** The text of the list from top to bottom, months and dates. */
+  const read = () =>
+    [...screen.getByRole("list", { name: "Transactions" }).children].map((li) =>
+      li.getAttribute("aria-hidden") ? li.textContent : "row",
+    );
+
+  it("names each month once, over its first row, below what waits", () => {
+    renderList([
+      tx(1, 5_000, 0),
+      on(2, at(2026, 1, 9)),
+      on(3, at(2026, 1, 2)),
+      on(4, at(2025, 12, 30)),
+    ]);
+    expect(read()).toEqual(["row", "January 2026", "row", "row", "December 2025", "row"]);
+  });
+
+  /** A block may be dated a little before the one under it: around the
+      turn of a month, that must not open the later month again. */
+  it("never goes back to a month it left", () => {
+    renderList([
+      on(1, at(2026, 1, 1, 1)),
+      on(2, at(2025, 12, 31, 23)),
+      on(3, at(2026, 1, 1, 0)),
+    ]);
+    expect(read()).toEqual(["January 2026", "row", "December 2025", "row", "row"]);
+  });
+
+  it("says nothing when one month holds them all", () => {
+    renderList([on(1, at(2026, 1, 9)), on(2, at(2026, 1, 2))]);
+    expect(read()).toEqual(["row", "row"]);
   });
 });

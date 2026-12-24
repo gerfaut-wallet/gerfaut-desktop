@@ -36,8 +36,9 @@ interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
       wide as the longer one and nothing moves when they swap. */
   busyLabel?: ReactNode;
   /** A secondary on a tinted panel (a notice): Neige with a hairline,
-      where Givre would read dirty. Dark keeps its fill. */
-  onTint?: boolean;
+      where Givre would read dirty. Dark keeps its fill, with the
+      hairline on a strip only, whose tone comes close to it. */
+  onTint?: boolean | "strip";
   /** The element itself, for a caller that hands the focus back to it. */
   ref?: Ref<HTMLButtonElement>;
 }
@@ -94,7 +95,8 @@ export function Button({
       className={cn(
         variant === "secondary" &&
           onTint &&
-          "bg-surface shadow-[inset_0_0_0_1px_var(--color-border)] live:hover:bg-background dark:bg-sunken dark:shadow-none dark:live:hover:bg-border",
+          "bg-surface shadow-[inset_0_0_0_1px_var(--color-border)] live:hover:bg-background dark:bg-sunken dark:live:hover:bg-border",
+        variant === "secondary" && onTint === true && "dark:shadow-none",
         className,
       )}
     >

@@ -20,6 +20,7 @@ import { SyncGlyph } from "../components/SyncIndicator";
 import { DirectionChip } from "../components/DirectionChip";
 import { LoadFailure } from "../components/LoadFailure";
 import { PAGE_TITLE_TEXT, PageHeader, PageTitle } from "../components/PageHeader";
+import { Strip, StripLink } from "../components/Strip";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   MASKED,
@@ -61,9 +62,10 @@ const RANGE_LABEL: Record<PriceRange, string> = {
   max: "Max",
 };
 
-/** Overview of one wallet: one fixed, glanceable dashboard — balance
-    and counts, the BTC price, watch status, the wallet's balance curve,
-    and its latest activity. Sized to the window, nothing to arrange. */
+/** Overview of one wallet: one fixed, glanceable dashboard. The balance
+    first, over the curve that led to it; then the latest activity, the
+    bitcoin price and the shortcuts; at the foot, where the watch stands.
+    Sized to the window, nothing to arrange. */
 export function HomeView({ walletId }: { walletId: string }) {
   const snapshot = useSnapshot(walletId);
   const sync = useWalletSync(walletId);
@@ -95,38 +97,38 @@ export function HomeView({ walletId }: { walletId: string }) {
   const firstSync = isFirstSync(sync, meta);
 
   return (
-    // The page measures itself, not the window: the two columns hold
-    // down to the narrowest window with the sidebar open.
-    <div className={`@container flex h-full min-h-[560px] flex-col pb-2 ${arrive}`}>
+    // The page measures its canvas, not the window: as tall as it is,
+    // the balance panel taking what the others leave. In a short window
+    // the balance stands beside its curve instead of over it, and the
+    // activity gives up its last row, so the page still fits. Down to
+    // the curve, each level takes a share of a flex column: WebKitGTK
+    // resolves no percentage of a height that is itself a share.
+    <div className={`@container flex min-h-full flex-col gap-4 pb-2 ${arrive}`}>
       {/* No freshness line here: Watch status carries it below. */}
-      <PageHeader heading={<WalletTitle key={meta.id} meta={meta} />} />
-
-      {/* On a narrow canvas the left column gives 40px to the right
-          one, where a date beside an amount was cut short. One column
-          only under the window's own minimum, where a tiling window
-          manager can put it. */}
-      <div className="flex min-h-0 flex-1 gap-4 @max-[640px]:flex-col">
-        <div className="flex w-[320px] shrink-0 flex-col gap-4 @max-[720px]:w-[280px] @max-[640px]:w-full">
-          <BalanceCard
-            snapshot={snapshot.data}
-            walletId={walletId}
-            error={failure}
-            firstSync={firstSync}
-          />
+      <div className="-mb-4">
+        <PageHeader heading={<WalletTitle key={meta.id} meta={meta} />} />
+      </div>
+      <BalancePanel
+        snapshot={snapshot.data}
+        walletId={walletId}
+        error={failure}
+        firstSync={firstSync}
+      />
+      {/* One column only under the window's own minimum, where a tiling
+          window manager can put it. */}
+      <div className="flex shrink-0 gap-4 @max-[640px]:flex-col">
+        <ActivityCard snapshot={snapshot.data} firstSync={firstSync} />
+        <div className="flex w-[320px] shrink-0 flex-col gap-4 @max-[760px]:w-[272px] @max-[640px]:w-full">
           <PriceCard />
           <ShortcutsCard />
-          <StatusCard
-            snapshot={snapshot.data}
-            error={failure}
-            syncing={sync.state === "syncing"}
-            reading={snapshot.isFetching}
-          />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
-          <HistoryCard snapshot={snapshot.data} firstSync={firstSync} />
-          <ActivityCard snapshot={snapshot.data} firstSync={firstSync} />
         </div>
       </div>
+      <StatusStrip
+        snapshot={snapshot.data}
+        error={failure}
+        syncing={sync.state === "syncing"}
+        reading={snapshot.isFetching}
+      />
     </div>
   );
 }
@@ -145,16 +147,41 @@ function Card({
   return (
     <section
       aria-label={label}
-      className={clsx("flex flex-col rounded-lg border border-border bg-surface p-5", className)}
+      className={clsx(
+        "flex flex-col rounded-lg border border-border bg-surface px-5 pb-4 pt-3.5",
+        className,
+      )}
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <p className="font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
-          {label}
-        </p>
+      {/* One height with or without an action, so the labels of two cards
+          side by side share a line. */}
+      <div className="mb-2 flex h-7 items-center justify-between gap-2">
+        <CardLabel>{label}</CardLabel>
         {action}
       </div>
-      <div className="min-h-0 flex-1">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </section>
+  );
+}
+
+function CardLabel({ children }: { children: ReactNode }) {
+  return (
+    <p className="font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
+      {children}
+    </p>
+  );
+}
+
+/** A way out of a card, at the end of its header: a text link whose
+    target is as tall as any control, over the header's own edges. */
+function CardLink({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="-mr-2 inline-flex h-10 shrink-0 cursor-pointer items-center rounded-md px-2 font-ui text-xs font-medium text-primary transition-colors hover:bg-sunken"
+    >
+      {children}
+    </button>
   );
 }
 
@@ -294,7 +321,7 @@ function WalletTitle({ meta }: { meta: WalletMeta }) {
   );
 }
 
-// --- left column --------------------------------------------------------
+// --- the balance --------------------------------------------------------
 
 /** The figure alone can lie: a wallet that never reached a backend shows
     zero. The note says where the number comes from, and only then: a
@@ -312,7 +339,7 @@ function balanceNote(meta: WalletMeta, error: string | null, firstSync: boolean)
     transactions not yet in a block, behind a clock. The total above
     already counts it; this line says how much of it the chain has not
     taken yet, and which way it is going. Amber is the colour of
-    waiting, and the sign and the glyph say it without the colour. */
+    waiting, and the word and the glyph say it without the colour. */
 function PendingLine({ sats }: { sats: number }) {
   const { masked, unit } = useUi();
   const figure = masked ? MASKED : formatAmountSigned(sats, unit);
@@ -320,7 +347,7 @@ function PendingLine({ sats }: { sats: number }) {
     <p className="mt-2 flex items-center gap-1.5 tabular text-[13px] font-medium text-pending">
       <Clock size={14} strokeWidth={1.5} aria-hidden />
       <span>{figure}</span>
-      <span className="sr-only">pending</span>
+      <span className="font-ui">pending</span>
     </p>
   );
 }
@@ -332,14 +359,16 @@ function BalanceUnknown() {
   return (
     <div
       aria-hidden
-      className="tabular text-2xl font-semibold leading-[1.1] tracking-[-0.02em] text-muted"
+      className="tabular text-amount font-semibold leading-[1.1] tracking-[-0.02em] text-muted"
     >
       {UNKNOWN}
     </div>
   );
 }
 
-function BalanceCard({
+/** The balance and the curve that led to it, one panel for one fact,
+    over the counts of what it is made of. */
+function BalancePanel({
   snapshot,
   walletId,
   error,
@@ -356,68 +385,110 @@ function BalanceCard({
   const { balance, meta } = snapshot;
   const note = balanceNote(meta, error, firstSync);
   // The policy in the grammar of the counts: "1 key", "2 of 3 keys",
-  // "Recovery in 142 days". Until it is in, the row is only its name.
+  // "Recovery in 142 days". Until it is in, the cell is only its name.
   const digest = policy.data ? policyDigest(policy.data) : { figure: "Policy", label: "" };
   const arrive = useSwap(firstSync);
   return (
-    <Card label="Total balance" className="flex-1">
-      <div className="flex h-full flex-col">
-        <div key={String(firstSync)} className={arrive}>
-          {firstSync && !masked ? <BalanceUnknown /> : <Balance sats={balance.total} />}
+    <section
+      aria-label="Total balance"
+      className="flex shrink-0 grow basis-[264px] flex-col overflow-hidden rounded-lg border border-border bg-surface short:basis-[180px]"
+    >
+      <div className="flex min-h-0 flex-1 flex-col short:flex-row">
+        <div className="px-5 pt-3.5 short:w-[288px] short:shrink-0">
+          <div className="flex h-7 items-center">
+            <CardLabel>Total balance</CardLabel>
+          </div>
+          <div key={String(firstSync)} className={arrive}>
+            {firstSync && !masked ? <BalanceUnknown /> : <Balance sats={balance.total} />}
+          </div>
+          {note ? (
+            <p
+              className={clsx(
+                "mt-1.5 flex gap-1.5 font-ui text-xs",
+                error ? "font-medium text-pending" : "text-muted",
+              )}
+            >
+              {/* As tall as a line of the text, so it sits on the first. */}
+              {error && (
+                <span className="flex h-4 items-center">
+                  <SyncGlyph state="failed" />
+                </span>
+              )}
+              {note}
+            </p>
+          ) : (
+            balance.pending_net_sats !== null && <PendingLine sats={balance.pending_net_sats} />
+          )}
         </div>
-        {note ? (
-          <p className="mt-2 font-ui text-xs text-muted">{note}</p>
-        ) : (
-          balance.pending_net_sats !== null && <PendingLine sats={balance.pending_net_sats} />
-        )}
-        <div className="flex-1" />
-        <div className="-mx-2 mt-3 border-t border-border/60 pt-2">
-          <LinkRow
-            icon={<Coins size={16} strokeWidth={1.5} aria-hidden />}
-            figure={
-              firstSync
-                ? UNKNOWN
-                : utxos.data
-                  ? groupThousands(String(utxos.data.length))
-                  : utxos.isError
-                    ? "—"
-                    : "…"
-            }
-            label={`UTXO${!firstSync && utxos.data?.length === 1 ? "" : "s"}`}
-            onClick={() => setView("utxos")}
-          />
-          <LinkRow
-            icon={<ArrowLeftRight size={16} strokeWidth={1.5} aria-hidden />}
-            figure={firstSync ? UNKNOWN : groupThousands(String(meta.cached.tx_count))}
-            label={`transaction${!firstSync && meta.cached.tx_count === 1 ? "" : "s"}`}
-            onClick={() => setView("transactions")}
-          />
-          <LinkRow
-            icon={<Route size={16} strokeWidth={1.5} aria-hidden />}
-            figure={digest.figure}
-            label={digest.label}
-            hint={policy.data ? "policy" : undefined}
-            onClick={() => setView("policy")}
-          />
-        </div>
+        <History snapshot={snapshot} firstSync={firstSync} />
       </div>
-    </Card>
+      <Strip>
+        <StripLink
+          icon={<Coins size={16} strokeWidth={1.5} aria-hidden />}
+          figure={
+            firstSync
+              ? UNKNOWN
+              : utxos.data
+                ? groupThousands(String(utxos.data.length))
+                : utxos.isError
+                  ? "—"
+                  : "…"
+          }
+          label={`UTXO${!firstSync && utxos.data?.length === 1 ? "" : "s"}`}
+          onClick={() => setView("utxos")}
+        />
+        <StripLink
+          icon={<ArrowLeftRight size={16} strokeWidth={1.5} aria-hidden />}
+          figure={firstSync ? UNKNOWN : groupThousands(String(meta.cached.tx_count))}
+          label={`transaction${!firstSync && meta.cached.tx_count === 1 ? "" : "s"}`}
+          onClick={() => setView("transactions")}
+        />
+        <StripLink
+          icon={<Route size={16} strokeWidth={1.5} aria-hidden />}
+          figure={digest.figure}
+          label={digest.label}
+          hint={policy.data ? "policy" : undefined}
+          onClick={() => setView("policy")}
+        />
+      </Strip>
+    </section>
   );
 }
 
-/** One glanceable line that leads to its page: a lead figure, a muted
-    tail, a chevron. Counts and the policy digest share it — both are
-    structure, not amounts, and stay visible in masked mode. */
+function History({ snapshot, firstSync }: { snapshot: WalletSnapshot; firstSync: boolean }) {
+  const { masked, unit } = useUi();
+  const points = balanceSeries(snapshot.txs, snapshot.balance.total);
+  return (
+    <section aria-label="Balance history" className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pb-3 pt-2 short:pl-0 short:pt-4">
+      <h2 className="sr-only">Balance history</h2>
+      {masked ? (
+        <p className="flex flex-1 items-center justify-center font-ui text-sm text-muted">
+          {MASKED} · amounts are hidden
+        </p>
+      ) : points.length < 2 ? (
+        <p className="mx-auto flex max-w-sm flex-1 items-center justify-center text-center font-ui text-sm text-muted">
+          {firstSync
+            ? "Reading this wallet's history from the chain. The first time takes the longest."
+            : "Not enough history to chart yet."}
+        </p>
+      ) : (
+        <BalanceChart points={points} unit={unit} />
+      )}
+    </section>
+  );
+}
+
+// --- under it -----------------------------------------------------------
+
+/** One line that leads to a setting: an icon, its name, a chevron. */
 function LinkRow({
   icon,
-  figure,
   label,
   hint,
   onClick,
 }: {
   icon: ReactNode;
-  figure: string;
-  label?: string;
+  label: string;
   /** Where the row leads, for a reader who cannot see the icon. */
   hint?: string;
   onClick: () => void;
@@ -426,17 +497,11 @@ function LinkRow({
     <button
       type="button"
       onClick={onClick}
-      className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-sunken/60"
+      className="group flex h-11 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-sunken/60"
     >
       <span className="text-muted">{icon}</span>
-      <span className="font-ui text-[13px] text-text">
-        <span className="tabular font-medium">{figure}</span>
-        {label && (
-          <>
-            {" "}
-            <span className="text-muted">{label}</span>
-          </>
-        )}
+      <span className="font-ui text-[13px] font-medium text-text">
+        {label}
         {hint && <span className="sr-only">, {hint}</span>}
       </span>
       <ChevronRight
@@ -487,7 +552,7 @@ function PriceCard() {
     // No range to pick over a price nobody fetched: an empty card says
     // what it would hold and what turns it on, and asks for nothing.
     return (
-      <Card label="Bitcoin price">
+      <Card label="Bitcoin price" className="flex-1">
         <p className="font-ui text-sm text-muted">
           Turn on fiat value in Settings to see the price.
         </p>
@@ -498,6 +563,7 @@ function PriceCard() {
   return (
     <Card
       label="Bitcoin price"
+      className="flex-1"
       action={
         <RadioGroup
           aria-label="Price range"
@@ -513,7 +579,7 @@ function PriceCard() {
       }
     >
       {last ? (
-        <div className={`flex flex-wrap items-center gap-2.5 ${arrive}`}>
+        <div className={`flex flex-1 flex-wrap content-end items-center gap-2.5 ${arrive}`}>
           <span className="tabular text-[22px] font-semibold leading-tight text-text">
             {formatCurrency(last.rate, fiatCurrency, { maximumFractionDigits: 0 })}
           </span>
@@ -556,15 +622,15 @@ function ShortcutsCard() {
   const { openSettings } = useUi();
   return (
     <Card label="Shortcuts">
-      <div className="-mx-2 -my-1">
+      <div className="-mx-2 -mb-2">
         <LinkRow
           icon={<Archive size={16} strokeWidth={1.5} aria-hidden />}
-          figure="Backup & sync"
+          label="Backup & sync"
           onClick={() => openSettings("backup")}
         />
         <LinkRow
           icon={<Wallet size={16} strokeWidth={1.5} aria-hidden />}
-          figure="Manage wallets"
+          label="Manage wallets"
           hint="rename, reorder, remove"
           onClick={() => openSettings("wallets")}
         />
@@ -619,9 +685,10 @@ function lastSyncValue(fresh: Freshness, now: number): ReactNode {
 }
 
 /** Where the watch stands: when it last reached a backend, which one,
-    and how far the chain had got. The action leads to the node
-    settings, where the backend is chosen. */
-function StatusCard({
+    and how far the chain had got, on one line at the foot of the page.
+    A failure has the width of the page to say why. The action leads to
+    the node settings, where the backend is chosen. */
+function StatusStrip({
   snapshot,
   error,
   syncing,
@@ -688,63 +755,38 @@ function StatusCard({
         ]
       : []),
   ];
+  const details = rows.filter((row) => row.detail);
   return (
-    <Card
-      label="Watch status"
-      action={
-        <button
-          type="button"
-          onClick={() => openSettings("network")}
-          className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors hover:bg-sunken"
-        >
-          Node settings →
-        </button>
-      }
+    <section
+      aria-label="Watch status"
+      className="shrink-0 rounded-lg border border-border bg-surface"
     >
-      <dl className="flex flex-col gap-2.5">
-        {rows.map((row) => (
-          <div
-            key={row.label}
-            className={clsx(
-              "flex items-baseline justify-between",
-              row.detail ? "flex-wrap gap-x-3 gap-y-1" : "gap-3",
-            )}
-          >
-            <dt className="font-ui text-xs text-muted">{row.label}</dt>
-            <dd className="min-w-0 truncate text-right font-ui text-[13px] text-text">
-              {row.value}
-            </dd>
-            {row.detail && (
-              <dd className="line-clamp-2 basis-full font-ui text-xs text-muted" title={row.detail}>
-                {row.detail}
-              </dd>
-            )}
-          </div>
-        ))}
-      </dl>
-    </Card>
-  );
-}
-
-// --- right column -------------------------------------------------------
-
-function HistoryCard({ snapshot, firstSync }: { snapshot: WalletSnapshot; firstSync: boolean }) {
-  const { masked, unit } = useUi();
-  const points = balanceSeries(snapshot.txs, snapshot.balance.total);
-  return (
-    <Card label="Balance history" className="min-h-[220px] flex-1">
-      {masked ? (
-        <p className="flex h-full items-center justify-center font-ui text-sm text-muted">
-          {MASKED} · amounts are hidden
+      {/* Each fact carries its own name: the title is for the outline. */}
+      <h2 className="sr-only">Watch status</h2>
+      <div className="flex h-11 items-center px-5">
+        <dl className="flex min-w-0 flex-1 items-center divide-x divide-border/60">
+          {rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex min-w-0 items-baseline gap-2 px-5 first:pl-0 last:pr-0"
+            >
+              <dt className="shrink-0 font-ui text-xs text-muted">{row.label}</dt>
+              <dd className="min-w-0 truncate font-ui text-[13px] text-text">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <CardLink onClick={() => openSettings("network")}>Node settings →</CardLink>
+      </div>
+      {details.map((row) => (
+        <p
+          key={row.label}
+          className="line-clamp-2 border-t border-border/60 px-5 py-2.5 font-ui text-xs text-muted"
+          title={row.detail}
+        >
+          {row.detail}
         </p>
-      ) : points.length < 2 ? (
-        <p className="flex h-full items-center justify-center font-ui text-sm text-muted">
-          {firstSync ? "Syncing…" : "Not enough history to chart yet."}
-        </p>
-      ) : (
-        <BalanceChart points={points} unit={unit} />
-      )}
-    </Card>
+      ))}
+    </section>
   );
 }
 
@@ -754,16 +796,10 @@ function ActivityCard({ snapshot, firstSync }: { snapshot: WalletSnapshot; first
   return (
     <Card
       label="Latest activity"
-      className="shrink-0"
+      className="min-w-0 flex-1"
       action={
         txs.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => setView("transactions")}
-            className="cursor-pointer rounded-md px-2 py-1 font-ui text-xs font-medium text-primary transition-colors hover:bg-sunken"
-          >
-            All transactions →
-          </button>
+          <CardLink onClick={() => setView("transactions")}>All transactions →</CardLink>
         ) : undefined
       }
     >
@@ -774,7 +810,7 @@ function ActivityCard({ snapshot, firstSync }: { snapshot: WalletSnapshot; first
             : "No transactions yet. Once this wallet sees activity on the chain, it shows up here."}
         </p>
       ) : (
-        <ul>
+        <ul className="-mx-2 -mb-2">
           {txs.map((tx) => (
             <ActivityRow key={tx.txid} tx={tx} onOpen={() => selectTx(tx.txid)} />
           ))}
@@ -788,11 +824,11 @@ function ActivityRow({ tx, onOpen }: { tx: TxSummary; onOpen: () => void }) {
   const incoming = tx.net_sats >= 0;
   const pending = tx.status.state === "pending";
   return (
-    <li className="border-b border-border/60 last:border-b-0">
+    <li className="relative after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-border/60 last:after:hidden shortest:nth-4:after:hidden shortest:nth-5:hidden">
       <button
         type="button"
         onClick={onOpen}
-        className="group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 text-left transition-colors hover:bg-sunken/60"
+        className="group flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-sunken/60"
       >
         <DirectionChip incoming={incoming} pending={pending} size="sm" />
         <span className="flex min-w-0 flex-1 flex-col">
@@ -803,7 +839,14 @@ function ActivityRow({ tx, onOpen }: { tx: TxSummary; onOpen: () => void }) {
             {tx.status.state === "confirmed" && tx.status.timestamp ? (
               <span className="tabular">{formatTimestamp(tx.status.timestamp)}</span>
             ) : (
-              <span className="font-data">{truncateMiddle(tx.txid, 8, 8)}</span>
+              <>
+                <span aria-hidden className="font-ui font-medium text-pending">
+                  Pending
+                </span>
+                {/* No date to tell it from another by: its own name does,
+                    for whoever cannot take in the list at a glance. */}
+                <span className="sr-only">{truncateMiddle(tx.txid, 8, 8)}</span>
+              </>
             )}
           </span>
         </span>

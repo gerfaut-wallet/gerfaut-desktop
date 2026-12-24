@@ -1163,8 +1163,10 @@ describe("overview", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     await act(() => emit("sync://state", { wallet_id: WALLET.id, state: "syncing" }));
-    // The balance, the watch status, the curve and the activity.
-    expect(await page.findAllByText("Syncing…")).toHaveLength(4);
+    // The balance, the watch status and the activity; the curve says
+    // what is being read.
+    expect(await page.findAllByText("Syncing…")).toHaveLength(3);
+    expect(page.getByText(/^Reading this wallet.s history/)).toBeInTheDocument();
     expect(page.queryByText("Not synced yet.")).not.toBeInTheDocument();
     expect(page.queryByText("never")).not.toBeInTheDocument();
     expect(page.queryByText(/No transactions yet/)).not.toBeInTheDocument();
@@ -1382,9 +1384,9 @@ describe("navigation", () => {
     // The network badge sits in the bottom info area.
     expect(sidebar().getByText("Signet")).toBeInTheDocument();
     await user.click(sidebar().getByRole("button", { name: /collapse sidebar/i }));
-    // Labels go; icon buttons stay reachable by name; the network badge
-    // survives as its initial.
-    expect(sidebar().queryByText("Overview")).not.toBeInTheDocument();
+    // Labels fade, then go; icon buttons stay reachable by name; the
+    // network badge survives as its initial.
+    await waitFor(() => expect(sidebar().queryByText("Overview")).not.toBeInTheDocument());
     expect(sidebar().getByRole("button", { name: "Overview" })).toBeInTheDocument();
     expect(sidebar().getByText("S")).toBeInTheDocument();
     await user.click(sidebar().getByRole("button", { name: /expand sidebar/i }));
@@ -2635,6 +2637,27 @@ describe("receive page", () => {
     await user.click(sidebar().getByRole("button", { name: "Receive" }));
     await screen.findByText(/next unused address · index 0/i);
     expect(await screen.findByText(SHOWN_BEFORE)).toBeInTheDocument();
+  });
+
+  /** A failure stays where it is told, in the rail and on the page: a
+      toast would leave, and cover the reason while it is there. */
+  it("tells a sync that reached no wallet in place, never in a toast", async () => {
+    const message = "Could not connect to the backend: connection timed out.";
+    walletIpc({
+      sync_all: () => ({
+        reports: [],
+        failures: [{ wallet_id: WALLET.id, message, kind: "network" }],
+      }),
+    });
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    const sync = await sidebar().findByRole("button", { name: "Sync all" });
+    await waitFor(() => expect(sync).toBeEnabled());
+    await user.click(sync);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(sidebar().getByText("Sync failed")).toBeInTheDocument();
+    expect(useUi.getState().toast).toBeNull();
   });
 
   /** A payment the core finds, even one still in the mempool, takes the
@@ -4166,6 +4189,43 @@ describe("export page", () => {
     expect(Object.keys(args)).not.toContain("path");
     expect((args.options as Record<string, unknown>).include_pending).toBe(true);
     expect(await screen.findByText("1 transaction exported")).toBeInTheDocument();
+  });
+
+  /** The history end to end, what the choices keep of it in full
+      colour: the same rule as the count beside it. */
+  it("shows on a ruler what the choices keep", async () => {
+    const day = (n: number) => Date.UTC(2025, 0, n, 12) / 1000;
+    const moved = (n: number, net_sats: number) => ({
+      ...SNAPSHOT.txs[0],
+      txid: String(n % 10).repeat(64),
+      net_sats,
+      status: { state: "confirmed" as const, height: 199_000 + n, timestamp: day(n) },
+    });
+    walletIpc({
+      wallet_snapshot: () => ({
+        ...SNAPSHOT,
+        txs: [moved(21, 5_000), moved(11, -400), moved(1, 9_000)],
+      }),
+    });
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    await user.click(sidebar().getByRole("button", { name: "Export" }));
+    await screen.findByText(/3 of 3 transactions selected/);
+    const kept = () =>
+      [...document.querySelectorAll("[data-range-scale] [data-mark]")].map((mark) =>
+        [mark.getAttribute("data-mark"), mark.getAttribute("data-kept")].join(" "),
+      );
+    expect(kept()).toEqual(["received true", "sent true", "received true"]);
+    expect(screen.getByText("2025-01-01")).toBeInTheDocument();
+    expect(screen.getByText("2025-01-21")).toBeInTheDocument();
+    expect(document.querySelector("[data-bound]")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2025-01-05" } });
+    await user.click(screen.getByRole("radio", { name: "Received" }));
+    expect(await screen.findByText(/1 of 3 transactions selected/)).toBeInTheDocument();
+    expect(kept()).toEqual(["received false", "sent false", "received true"]);
+    expect(document.querySelectorAll("[data-bound='from']")).toHaveLength(1);
   });
 
   /** The bounds are whole UTC days, the days of the file's

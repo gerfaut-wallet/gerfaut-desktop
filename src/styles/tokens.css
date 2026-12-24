@@ -43,6 +43,9 @@
   --color-background: #f4f7f9;
   --color-surface: #ffffff;
   --color-sunken: #ebf0f4;
+  /* A band across a panel: the head of a table, the foot of a card.
+     Halfway to `sunken`, and opaque: rows scroll under it. */
+  --color-strip: color-mix(in srgb, var(--color-sunken) 50%, var(--color-surface));
   --color-border: #c7d2db;
   --color-text: #0d1317;
   --color-muted: #55636f;
@@ -62,6 +65,9 @@
   --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --font-ui: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  /* The one figure a page is about. */
+  --text-amount: 32px;
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -107,6 +113,11 @@
   --animate-swap: fade-in var(--motion-base) var(--motion-ease) both;
   /* A cover that leaves (the lock once open). */
   --animate-fade-out: fade-out var(--motion-base) var(--motion-ease) both;
+  /* The words of the rail, once it has their room. */
+  --animate-unfold: fade-in var(--motion-fast) var(--motion-ease) var(--motion-fast) both;
+  /* The same for what the folded rail puts elsewhere: a name of its own,
+     since a fade is only played again when its name changes. */
+  --animate-fold: fold-in var(--motion-fast) var(--motion-ease) var(--motion-fast) both;
 }
 
 /* The motion tokens: the only durations, curve and distances of the
@@ -344,6 +355,18 @@ input::-ms-clear {
   }
 }
 
+/* The same ring on the frame around a field that has no edge of its
+   own: the frame is what is typed in. */
+@utility field-frame {
+  transition-property: border-color, box-shadow;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+  &:has(textarea:focus-visible) {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 15%, transparent);
+  }
+}
+
 /* A placeholder shows the format a field expects: it is read, so it
    holds the floor of any text. The engine's own grey fell to 3.4:1 on
    a field. */
@@ -387,6 +410,15 @@ input::-ms-clear {
 /* Tailwind dark: variant follows the app's data-theme, not the OS. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* The height the app opens with, or more. */
+@custom-variant tall (@media (min-height: 800px));
+
+/* A window with less height than the app opens with: a small laptop, a
+   tiled window. Layouts that stand things over one another put them side
+   by side there, down to the smallest window the app allows. */
+@custom-variant short (@media (max-height: 739px));
+@custom-variant shortest (@media (max-height: 689px));
+
 /* A control that takes a press: neither switched off nor busy. Hover and
    the press scale only show on it. */
 @custom-variant live (&:enabled:not([aria-busy="true"]));
@@ -397,6 +429,11 @@ input::-ms-clear {
 /* Keyframes of the motion system. Durations and curves come with the
    `animate-*` utilities above, never from here. */
 @keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fold-in {
   from {
     opacity: 0;
   }

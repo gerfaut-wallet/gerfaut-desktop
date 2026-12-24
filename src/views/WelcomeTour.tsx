@@ -64,7 +64,7 @@ export function WelcomeTour({
   return (
     <Modal open={open} onClose={onClose} title="Welcome" width={520} centered>
       <div
-        className="flex flex-col items-center gap-5 px-6 pb-2 text-center"
+        className="flex flex-col items-center gap-5 pt-1 text-center"
         onKeyDown={(event) => {
           if (event.key === "ArrowRight" && !last) setStep(step + 1);
           if (event.key === "ArrowLeft" && step > 0) setStep(step - 1);

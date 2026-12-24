@@ -7,13 +7,85 @@ import {
   ShieldCheck,
   ShieldOff,
 } from "lucide-react";
-import { useId } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { useFiatValue } from "../components/Amount";
 import { MASKED, UNKNOWN, formatAmount } from "../lib/format";
 import type { Network, TorActivity, TotalBalance } from "../lib/ipc";
+import { useExit } from "../lib/motion";
 import { torLine } from "../lib/torLine";
 import { useTorActivity, useTotalBalance } from "../state/queries";
 import { useUi } from "../state/store";
+
+/** A row of the rail, folded or not: its icon stands on the axis of the
+    folded rail, so nothing moves sideways when the rail folds. The
+    height gives a little in a short window, so every row stays in it. */
+export const RAIL_ROW =
+  "h-9 shrink-0 gap-2.5 overflow-hidden px-3 tall:h-10 short:h-8 shortest:h-7";
+
+/** The rail folds in two moments: its words fade where they stand, then
+    it narrows and what it rearranges glides along with its width.
+    `folded` is that second moment. Unfolding is the same way back: the
+    width first, the words once they have their room.
+
+    `place` goes on what shows on one side only, or not at the same place
+    on both: it fades out with the words and back in once the rail has
+    settled. Nothing at launch, when nothing folds. */
+export function useFold(collapsed: boolean): { folded: boolean; place: string | undefined } {
+  const { mounted, leaving } = useExit(!collapsed, "fast");
+  const folded = !mounted;
+  const seen = useRef({ folded, open: mounted });
+  if (folded) seen.current.folded = true;
+  else seen.current.open = true;
+  const place = leaving
+    ? "opacity-0 transition-opacity duration-fast"
+    : folded
+      ? seen.current.open && "animate-fold"
+      : seen.current.folded && "animate-unfold";
+  return { folded, place: place || undefined };
+}
+
+/** What glides with the width of the rail. */
+export const RAIL_GLIDE = "motion-safe:duration-base";
+
+/** What stands under a row and has no place in the folded rail: it
+    closes as the rail narrows, so nothing below it jumps. */
+export function RailFold({ folded, children }: { folded: boolean; children: ReactNode }) {
+  return (
+    <span
+      className={clsx(
+        "grid w-full motion-safe:transition-[grid-template-rows]",
+        RAIL_GLIDE,
+        folded ? "grid-rows-[0fr]" : "grid-rows-[1fr]",
+      )}
+    >
+      <span className="block min-h-0 overflow-hidden">{children}</span>
+    </span>
+  );
+}
+
+/** What the folded rail has no room for: the words of a row, the name of
+    the app, the wallet on screen. As the rail folds they fade where they
+    stand, then go; the row's own name still says them. */
+export function RailLabel({
+  collapsed,
+  className,
+  children,
+}: {
+  collapsed: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { folded, place } = useFold(collapsed);
+  if (folded) return null;
+  return (
+    <span
+      aria-hidden={collapsed || undefined}
+      className={clsx("min-w-0 truncate", place, className)}
+    >
+      {children}
+    </span>
+  );
+}
 
 /** The mark before the label, one shape per state as on Android: the
     shield checked while Tor carries the connections, struck through
@@ -70,14 +142,14 @@ export function TorRow({ collapsed }: { collapsed: boolean }) {
           "flex w-full cursor-pointer items-center rounded-md text-left font-ui text-sm font-medium",
           "transition-colors hover:bg-sunken/60 hover:text-text",
           activity.state === "failed" ? "text-pending" : "text-muted",
-          collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
+          RAIL_ROW,
         )}
       >
         {/* As wide as the icons of the rows below, so the labels line up. */}
         <span className="inline-flex size-5 shrink-0 items-center justify-center">
           <TorMark activity={activity} />
         </span>
-        {!collapsed && <span className="truncate">{label}</span>}
+        <RailLabel collapsed={collapsed}>{label}</RailLabel>
       </button>
       {/* Beside the button, not in it: in it, the sentence would join
         the button's name. */}
@@ -94,9 +166,11 @@ export function TorRow({ collapsed }: { collapsed: boolean }) {
 export function AllWallets({
   network,
   walletCount,
+  className,
 }: {
   network: Network;
   walletCount: number;
+  className?: string;
 }) {
   const query = useTotalBalance(network, walletCount > 0);
   const total = query.data;
@@ -109,7 +183,13 @@ export function AllWallets({
   // hidden either way.
   const known = total !== undefined && total.unsynced < total.wallets;
   return (
-    <div data-all-wallets className="selectable flex flex-col px-6 pb-3">
+    <div
+      data-all-wallets
+      className={clsx(
+        "selectable flex shrink-0 flex-col whitespace-nowrap px-[22px] pb-3 short:pb-2",
+        className,
+      )}
+    >
       <span className="font-ui text-xs text-muted">All wallets</span>
       {known ? (
         <AllWalletsFigure total={total} />

@@ -24,6 +24,7 @@ import {
   MASKED,
   formatAmount,
   formatAmountSigned,
+  formatBtcSigned,
   formatLocktime,
   formatTimestamp,
   groupThousands,
@@ -44,6 +45,7 @@ import { OpenFailure, useExplorer } from "../components/ExternalLink";
 import { Modal } from "../components/Modal";
 import { ReusedMark } from "../components/ReusedMark";
 import { StatusPill } from "../components/StatusPill";
+import { Register } from "../components/Strip";
 import { TxDiagram } from "../components/TxDiagram";
 import type { TxBranch } from "../components/TxDiagram";
 
@@ -83,7 +85,7 @@ export function TxDetailModal({ walletId, network }: { walletId: string; network
               feeSats={detail.data.summary.fee_sats}
             />
 
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid items-start gap-4 lg:grid-cols-2">
               <IoList
                 title="Inputs"
                 ios={detail.data.inputs}
@@ -189,14 +191,23 @@ function Summary({ detail, onExplorer }: { detail: TxDetail; onExplorer: (() => 
         ? "Received"
         : "Sent";
   return (
-    <section aria-label="Summary" className="rounded-lg border border-border bg-surface px-5 py-4">
+    <section
+      aria-label="Summary"
+      className="overflow-hidden rounded-lg border border-border bg-surface px-5 pt-4"
+    >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="selectable">
           <p className="font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
             {direction}
           </p>
-          <p className="tabular mt-1 text-[28px] font-semibold leading-[1.1] tracking-[-0.02em] text-text">
-            {masked ? MASKED : formatAmountSigned(sats, unit)}
+          <p className="tabular mt-1 whitespace-nowrap text-[28px] font-semibold leading-[1.1] tracking-[-0.02em] text-text">
+            {masked ? MASKED : unit === "btc" ? formatBtcSigned(sats) : formatAmountSigned(sats, unit)}
+            {!masked && unit === "btc" && (
+              <span className="font-ui text-[13px] font-normal tracking-normal text-muted">
+                {" "}
+                BTC
+              </span>
+            )}
           </p>
           {fiat && <p className="tabular mt-1 text-[13px] text-muted">{fiat}</p>}
         </div>
@@ -217,7 +228,7 @@ function Summary({ detail, onExplorer }: { detail: TxDetail; onExplorer: (() => 
           )}
         </div>
       </div>
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border/60 pt-3">
+      <div className="-mx-5 mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border/60 bg-strip px-5 py-2.5">
         <span className="-ml-2 min-w-0">
           <AddressChip value={detail.summary.txid} head={16} tail={12} label="Transaction ID" />
         </span>
@@ -517,8 +528,9 @@ function RawTransaction({ hex }: { hex: string }) {
   );
 }
 
-/** Inputs or outputs as airy rows: a role chip, the address, the
-    amount. Wallet rows carry a Glacier edge and an emphasized chip. */
+/** Inputs or outputs as rows of one register: a role chip, the
+    address, the amount. Wallet rows carry a wash of Glacier and an
+    emphasized chip. */
 function IoList({
   title,
   ios,
@@ -546,71 +558,72 @@ function IoList({
       : sumSats(ios.map((io) => io.value_sats)),
   );
   return (
-    <section aria-label={title} className="min-w-0">
-      <h2 className="mb-2 font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
-        {title} ({ios.length}) <span className="tabular">· {total}</span>
-      </h2>
-      <ul className="flex flex-col gap-1.5">
-        {ios.map((io, index) => {
-          const mine = io.is_mine;
-          const isCoinbaseRow = side === "in" && coinbase;
-          return (
-            <li
-              key={index}
-              className={clsx(
-                "flex items-center gap-3 rounded-md border px-3 py-2.5",
-                mine ? "border-primary/40 bg-primary/[0.04]" : "border-border bg-surface",
+    <Register
+      label={title}
+      title={
+        <>
+          {title} ({ios.length}) <span className="tabular">· {total}</span>
+        </>
+      }
+    >
+      {ios.map((io, index) => {
+        const mine = io.is_mine;
+        const isCoinbaseRow = side === "in" && coinbase;
+        return (
+          <li
+            key={index}
+            className={clsx(
+              "flex items-center gap-3 px-4 py-2.5",
+              mine && "bg-primary/[0.06]",
+            )}
+          >
+            <RoleIcon io={io} side={side} coinbase={isCoinbaseRow} />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              {io.op_return ? (
+                <>
+                  <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
+                  <span
+                    className="selectable truncate font-data text-[11px] text-muted"
+                    title={io.op_return.text ?? io.op_return.hex}
+                  >
+                    {opReturnPreview(io.op_return)}
+                  </span>
+                </>
+              ) : isCoinbaseRow ? (
+                <>
+                  <span className="font-ui text-[13px] font-medium text-text">Coinbase</span>
+                  <span
+                    className="truncate font-ui text-[11px] text-muted"
+                    title={extras?.coinbase_tag ?? undefined}
+                  >
+                    {extras?.coinbase_height !== null && extras?.coinbase_height !== undefined
+                      ? `block ${groupThousands(String(extras.coinbase_height))}`
+                      : "newly minted"}
+                    {extras?.coinbase_pool ? ` · ${extras.coinbase_pool}` : ""}
+                  </span>
+                </>
+              ) : io.address ? (
+                // No sub-line under the address: the role chip beside
+                // it carries the same words in its tooltip.
+                <span className="flex flex-wrap items-center gap-2">
+                  <AddressChip value={io.address} head={10} tail={8} emphasis={mine} />
+                  {mine && reused.includes(io.address) && <ReusedMark />}
+                </span>
+              ) : (
+                <span className="font-ui text-[13px] text-muted">
+                  {side === "in" ? "Unknown input" : "Script output"}
+                </span>
               )}
-            >
-              <RoleIcon io={io} side={side} coinbase={isCoinbaseRow} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {io.op_return ? (
-                  <>
-                    <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
-                    <span
-                      className="selectable truncate font-data text-[11px] text-muted"
-                      title={io.op_return.text ?? io.op_return.hex}
-                    >
-                      {opReturnPreview(io.op_return)}
-                    </span>
-                  </>
-                ) : isCoinbaseRow ? (
-                  <>
-                    <span className="font-ui text-[13px] font-medium text-text">Coinbase</span>
-                    <span
-                      className="truncate font-ui text-[11px] text-muted"
-                      title={extras?.coinbase_tag ?? undefined}
-                    >
-                      {extras?.coinbase_height !== null && extras?.coinbase_height !== undefined
-                        ? `block ${groupThousands(String(extras.coinbase_height))}`
-                        : "newly minted"}
-                      {extras?.coinbase_pool ? ` · ${extras.coinbase_pool}` : ""}
-                    </span>
-                  </>
-                ) : io.address ? (
-                  // No sub-line under the address: the role chip beside
-                  // it carries the same words in its tooltip.
-                  <span className="flex flex-wrap items-center gap-2">
-                    <AddressChip value={io.address} head={10} tail={8} emphasis={mine} />
-                    {mine && reused.includes(io.address) && <ReusedMark />}
-                  </span>
-                ) : (
-                  <span className="font-ui text-[13px] text-muted">
-                    {side === "in" ? "Unknown input" : "Script output"}
-                  </span>
-                )}
-              </span>
-              <span className="shrink-0 text-right">
-                <UnitAmount sats={io.value_sats ?? (isCoinbaseRow ? coinbaseValue : null)} />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+            </span>
+            <span className="shrink-0 text-right">
+              <UnitAmount sats={io.value_sats ?? (isCoinbaseRow ? coinbaseValue : null)} />
+            </span>
+          </li>
+        );
+      })}
+    </Register>
   );
 }
-
 
 /** Role chips: 32px squares, the same vocabulary as the diagram. The
     role is said in words too, for a screen reader: whether a row is the

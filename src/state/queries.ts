@@ -19,6 +19,7 @@ import type {
   PriceRange,
   PriceReading,
   PriceSource,
+  Settings,
   SyncReport,
   WalletIconId,
   WalletMeta,
@@ -331,6 +332,7 @@ interface SyncAllRun {
     refresh. It is said running before the mutation is asked for, so
     whatever looks next sees it, however the mutation gets going. */
 export function useSyncAll(): (network: Network, how?: { quiet?: boolean }) => void {
+  const client = useQueryClient();
   const invalidate = useInvalidateWallet();
   const finish = (run: SyncAllRun, outcomes: SyncOutcomes) => {
     // The figures are asked again before the sync is said over: see
@@ -344,6 +346,9 @@ export function useSyncAll(): (network: Network, how?: { quiet?: boolean }) => v
       outcomes,
     });
   };
+  // A restore syncs the network it filled, which may be another one.
+  const onScreen = (network: Network) =>
+    client.getQueryData<Settings>(keys.settings)?.active_network === network;
   const { mutate } = useMutation({
     mutationFn: (run: SyncAllRun) => ipc.syncAll(run.network),
     networkMode: SYNC_NETWORK_MODE,
@@ -362,11 +367,14 @@ export function useSyncAll(): (network: Network, how?: { quiet?: boolean }) => v
             ? "1 wallet synced"
             : `${report.reports.length} wallets synced`,
         );
-      } else {
+      } else if (report.reports.length > 0 || !onScreen(run.network)) {
         ui.showToast(
           `${report.reports.length} synced, ${report.failures.length} failed`,
         );
       }
+      // None synced, on the network in sight: the rail says it under the
+      // very button, the page says why, and both stay. A toast would
+      // only cover them.
     },
     // A sync of every wallet that did not answer at all leaves each
     // wallet as the core said it stands.

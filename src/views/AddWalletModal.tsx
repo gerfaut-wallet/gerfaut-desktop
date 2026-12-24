@@ -1,9 +1,10 @@
-import { FileUp, ScanLine } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Disclosure } from "../components/Button";
+import { GroupedAddress } from "../components/GroupedAddress";
 import { InputError } from "../components/InputError";
 import { Modal } from "../components/Modal";
 import { Notice } from "../components/Notice";
+import { PasteField } from "../components/PasteField";
 import { Select } from "../components/Select";
 import { ScanQrModal } from "../components/ScanQrModal";
 import type {
@@ -113,7 +114,6 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
   const [origin, setOrigin] = useState("");
   const [derivationError, setDerivationError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const fileHintId = useId();
   /** What the core assumed reading the last code scanned, which the
       text it gave no longer shows: said with that text's own warnings
       for as long as the field holds it. */
@@ -284,16 +284,11 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
       {parsed === null ? (
         <div className="flex flex-col gap-4">
           <div>
-            <label
-              htmlFor="wallet-input"
-              className="mb-1 block font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted"
-            >
-              Descriptor, extended public key, or address
-            </label>
-            <textarea
+            <PasteField
               id="wallet-input"
+              label="Descriptor, extended public key, or address"
               value={raw}
-              onChange={(event) => setRaw(event.target.value)}
+              onChange={setRaw}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                   event.preventDefault();
@@ -301,91 +296,67 @@ export function AddWalletModal({ activeNetwork }: { activeNetwork: Network }) {
                 }
               }}
               rows={5}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={error !== null}
               placeholder="wpkh([fingerprint/84h/0h/0h]xpub.../0/*)"
-              className="field-focus selectable w-full resize-none rounded-sm border border-transparent bg-sunken p-3 font-data text-[13px] leading-relaxed text-text"
+              invalid={error !== null}
+              fileHint={WALLET_FILE_HINT}
+              onImport={() => openFilePicker(fileRef.current)}
+              onScan={() => setScanOpen(true)}
             />
             {error && <InputError className="mt-2">{error}</InputError>}
             <p className="mt-2 font-ui text-xs text-muted">
               Gerfaut is watch-only: anything containing a private key or a seed
               phrase is refused and never stored.
             </p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept={WALLET_FILE_ACCEPT}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void importFile(file);
+                event.target.value = "";
+              }}
+            />
           </div>
-          <div>
-            <div className="flex items-center justify-between">
-              {/* Two other ways in, side by side: equal choices, so
-                  neither takes the blue Continue holds. */}
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  onClick={() => openFilePicker(fileRef.current)}
-                  icon={FileUp}
-                  aria-describedby={fileHintId}
-                >
-                  Import a file
-                </Button>
-                <Button variant="secondary" onClick={() => setScanOpen(true)} icon={ScanLine}>
-                  Scan a QR code
-                </Button>
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept={WALLET_FILE_ACCEPT}
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void importFile(file);
-                  event.target.value = "";
-                }}
-              />
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={close}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={raw.trim().length === 0}
-                  onClick={() => void parse(raw)}
-                >
-                  Continue
-                </Button>
-              </div>
-            </div>
-            {/* Said before the picker opens, in sight: a hover tooltip
-                would hide it from a keyboard and a finger. */}
-            <p id={fileHintId} className="mt-2 font-ui text-xs text-muted">
-              {WALLET_FILE_HINT}
-            </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={raw.trim().length === 0}
+              onClick={() => void parse(raw)}
+            >
+              Continue
+            </Button>
           </div>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="rounded-lg border border-border bg-background p-4">
-            <p className="font-ui text-sm text-text">
-              Recognized as <strong className="font-medium">{KIND_LABEL[parsed.kind]}</strong>
+          {/* What it was read as, and on the strip what to compare with
+              the wallet it comes from. */}
+          <div className="rounded-lg border border-border bg-surface">
+            <p className="px-4 py-3 font-ui text-sm text-muted">
+              Recognized as{" "}
+              <strong className="font-medium text-text">{KIND_LABEL[parsed.kind]}</strong>
               {parsed.payload.type === "descriptors" && (
                 <> · {SCRIPT_LABEL[parsed.payload.script]}</>
               )}
             </p>
-            {/* Balanced: a 62-character Taproot address is a hair wider
-                than the card, and left to itself it put one character on
-                a line of its own. */}
             {parsed.payload.type === "address" && (
-              <p className="selectable mt-1 break-all text-balance font-data text-[13px] text-muted">
-                {parsed.payload.address}
+              <p className="selectable rounded-b-[inherit] border-t border-border/60 bg-strip px-4 py-3 text-balance font-data text-[13px] text-text">
+                <GroupedAddress address={parsed.payload.address} />
               </p>
             )}
             {parsed.preview_address && (
-              <p className="mt-2 flex flex-wrap items-baseline gap-x-2 font-ui text-xs text-muted">
+              <p className="flex flex-wrap items-baseline gap-x-2 rounded-b-[inherit] border-t border-border/60 bg-strip px-4 py-3 font-ui text-xs text-muted">
                 <span>First address</span>
                 <span
                   data-testid="preview-address"
-                  className="selectable break-all text-balance font-data text-[13px] text-text"
+                  className="selectable text-balance font-data text-[13px] text-text"
                 >
-                  {parsed.preview_address}
+                  <GroupedAddress address={parsed.preview_address} />
                 </span>
               </p>
             )}

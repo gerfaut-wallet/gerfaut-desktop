@@ -40,7 +40,15 @@ import { useWalletSyncOf } from "../state/walletSync";
 import { useExit } from "../lib/motion";
 import { SpinIcon } from "../components/SpinIcon";
 import mark from "../assets/gerfaut-mark-accent-dark.svg";
-import { AllWallets, TorRow } from "./SidebarStatus";
+import {
+  AllWallets,
+  RAIL_GLIDE,
+  RAIL_ROW,
+  RailFold,
+  RailLabel,
+  TorRow,
+  useFold,
+} from "./SidebarStatus";
 
 /** The wallet pages of the sidebar: one word, one icon, every wallet. */
 const PAGES: { view: CanvasView; label: string; icon: ReactNode }[] = [
@@ -113,6 +121,7 @@ export function Sidebar({
       )
     : null;
   const lines = fresh ? syncLineOf(fresh, now) : [];
+  const { folded, place } = useFold(collapsed);
 
   const collapseButton = (
     <button
@@ -121,9 +130,13 @@ export function Sidebar({
       aria-expanded={!collapsed}
       title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-sunken/60 hover:text-text"
+      className={clsx(
+        "absolute inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-sunken/60 hover:text-text",
+        folded ? "left-3.5 top-[50px] short:top-9" : "right-2.5 top-4 short:top-2",
+        place,
+      )}
     >
-      {collapsed ? (
+      {folded ? (
         <PanelLeftOpen size={20} strokeWidth={1.5} aria-hidden />
       ) : (
         <PanelLeftClose size={20} strokeWidth={1.5} aria-hidden />
@@ -136,25 +149,34 @@ export function Sidebar({
       aria-label="Navigation"
       className={clsx(
         "shell-rail flex h-full shrink-0 flex-col text-text",
-        "motion-safe:transition-[width] motion-safe:duration-base",
-        collapsed ? "w-16" : "w-[248px]",
+        "motion-safe:transition-[width]",
+        RAIL_GLIDE,
+        folded ? "w-16" : "w-[248px]",
       )}
     >
-      {collapsed ? (
-        <div className="flex flex-col items-center gap-1 pb-3 pt-5">
-          <img src={mark} alt="" aria-hidden className="h-6 w-6" />
-          {collapseButton}
-        </div>
-      ) : (
-        // The mark stands on the axis the page icons share.
-        <div className="flex items-center gap-2.5 py-4 pl-6 pr-3">
-          <img src={mark} alt="" aria-hidden className="h-6 w-6 shrink-0" />
-          <span className="font-display text-[15px] font-bold tracking-wide text-text">
-            GERFAUT
-          </span>
-          <span className="ml-auto">{collapseButton}</span>
-        </div>
-      )}
+      {/* The mark stands on the axis the page icons share, and stays
+          there as the rail folds: only the button goes under it. */}
+      <div
+        className={clsx(
+          "relative shrink-0 motion-safe:transition-[height]",
+          RAIL_GLIDE,
+          folded ? "h-[86px] short:h-[72px]" : "h-[68px] short:h-[52px]",
+        )}
+      >
+        <img
+          src={mark}
+          alt=""
+          aria-hidden
+          className="absolute left-5 top-[22px] h-6 w-6 short:top-3.5"
+        />
+        <RailLabel
+          collapsed={collapsed}
+          className="absolute left-[54px] right-12 top-[22px] font-display text-[15px] font-bold leading-6 tracking-wide text-text short:top-3.5"
+        >
+          GERFAUT
+        </RailLabel>
+        {collapseButton}
+      </div>
 
       <WalletSwitcher
         wallets={wallets}
@@ -163,7 +185,19 @@ export function Sidebar({
         collapsed={collapsed}
       />
 
-      <ul className={clsx("mt-4 flex flex-col gap-0.5", collapsed ? "px-2" : "px-3")}>
+      {/* The pages take the room between the wallet and the foot, and
+          scroll in it if they must: what the foot holds, "Hide amounts"
+          first, is never pushed out of the window. */}
+      <ul
+        className={clsx(
+          "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-4 short:gap-0 short:pb-2",
+          "motion-safe:transition-[margin]",
+          RAIL_GLIDE,
+          // The folded header and wallet are taller by the difference, so
+          // the pages stay where they are, on the way too.
+          folded ? "mt-2.5 short:mt-0" : "mt-4 short:mt-2",
+        )}
+      >
         {PAGES.map((page) => (
           <li key={page.view}>
             <NavItem
@@ -180,28 +214,34 @@ export function Sidebar({
         ))}
       </ul>
 
-      <div className="flex-1" />
-
-      {!collapsed && <AllWallets network={network} walletCount={wallets.length} />}
+      {!folded && (
+        <AllWallets network={network} walletCount={wallets.length} className={place} />
+      )}
       {network !== "mainnet" && (
-        <div className={clsx("flex pb-2", collapsed ? "justify-center px-2" : "px-6")}>
+        <div className="flex shrink-0 px-[22px] pb-2">
           <span
             title={collapsed ? NETWORK_LABEL[network] : undefined}
             className={clsx(
               "rounded-full bg-sunken font-ui text-[11px] font-medium text-pending",
-              collapsed ? "px-1.5 py-0.5" : "px-2 py-0.5",
+              folded ? "px-1.5 py-0.5" : "px-2 py-0.5",
+              place,
             )}
           >
-            {collapsed ? NETWORK_LABEL[network].charAt(0) : NETWORK_LABEL[network]}
+            {folded ? NETWORK_LABEL[network].charAt(0) : NETWORK_LABEL[network]}
           </span>
         </div>
       )}
       <div
         aria-hidden
-        className="mx-3 h-px bg-gradient-to-r from-transparent via-border to-transparent"
+        className="mx-3 h-px shrink-0 bg-gradient-to-r from-transparent via-border to-transparent"
       />
 
-      <div className={clsx("flex flex-col gap-0.5 py-2 pb-3", collapsed ? "px-2" : "px-3")}>
+      <div
+        className={clsx(
+          "flex shrink-0 flex-col gap-0.5 py-2 pb-3 short:gap-0 short:py-1.5",
+          "px-2.5",
+        )}
+      >
         <TorRow collapsed={collapsed} />
         {onLock && (
           <NavItem
@@ -219,36 +259,44 @@ export function Sidebar({
           active={view === "settings"}
           onClick={() => setView("settings")}
         />
-        <NavItem
-          label={syncLabel}
-          hint={fresh ? [syncLabel, ...lines].join(" · ") : undefined}
-          describedBy={collapsed && lines.length > 0 ? syncLineId : undefined}
-          icon={
-            <span className="relative inline-flex">
-              <SpinIcon icon={RefreshCw} active={syncing} size={20} />
-              {/* Folded, the line below is gone: an old or failed sync
-                  stays in sight as a mark on the icon, never as its
-                  colour alone. */}
-              {collapsed && fresh && (fresh.state === "failed" || fresh.state === "stale") && (
-                <span
-                  aria-hidden
-                  data-mark={fresh.state}
-                  className="absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending"
-                >
-                  <SyncGlyph state={fresh.state} />
-                </span>
-              )}
-            </span>
-          }
-          collapsed={collapsed}
-          active={false}
-          disabled={syncing || !hasWallets}
-          busy={syncing}
-          onClick={onSyncAll}
-        />
-        {fresh && (
-          <SyncLine id={syncLineId} fresh={fresh} lines={lines} collapsed={collapsed} />
-        )}
+        <div className="flex shrink-0 flex-col">
+          <NavItem
+            label={syncLabel}
+            hint={fresh ? [syncLabel, ...lines].join(" · ") : undefined}
+            describedBy={collapsed && lines.length > 0 ? syncLineId : undefined}
+            icon={
+              <span className="relative inline-flex">
+                <SpinIcon icon={RefreshCw} active={syncing} size={20} />
+                {/* Folded, the line below is gone: an old or failed sync
+                    stays in sight as a mark on the icon, never as its
+                    colour alone. */}
+                {collapsed && fresh && (fresh.state === "failed" || fresh.state === "stale") && (
+                  <span
+                    aria-hidden
+                    data-mark={fresh.state}
+                    className="absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending"
+                  >
+                    <SyncGlyph state={fresh.state} />
+                  </span>
+                )}
+              </span>
+            }
+            collapsed={collapsed}
+            active={false}
+            disabled={syncing || !hasWallets}
+            busy={syncing}
+            onClick={onSyncAll}
+          />
+          {fresh && (
+            <SyncLine
+              id={syncLineId}
+              fresh={fresh}
+              lines={lines}
+              folded={folded}
+              className={place}
+            />
+          )}
+        </div>
         <NavItem
           label={masked ? "Show amounts" : "Hide amounts"}
           icon={
@@ -288,45 +336,54 @@ function syncLineOf(fresh: Freshness, now: number): string[] {
 /** The date of the wallets' last sync, under the row that syncs them:
     text, not a second button. Not announced: the page's own line says
     it when the page dates the data, and two would say it twice. Folded,
-    the rail has no room for it: it stays for a screen reader only, as
-    the row's description, and the row's tooltip carries it. The reason
-    of a failure stays on the Overview. */
+    the rail has no room for it: it closes with the width, stays the
+    row's description for a screen reader, and the row's tooltip carries
+    it. The reason of a failure stays on the Overview. */
 function SyncLine({
   id,
   fresh,
   lines,
-  collapsed,
+  folded,
+  className,
 }: {
   id: string;
   fresh: Freshness;
   lines: string[];
-  collapsed: boolean;
+  folded: boolean;
+  className?: string;
 }) {
   const warned = fresh.state === "failed" || fresh.state === "stale" ? fresh.state : null;
   return (
-    <p
-      id={id}
-      data-sync-line={fresh.state}
-      className={clsx(
-        "font-ui text-xs font-medium tracking-wide",
-        warned ? "text-pending" : "text-muted",
-        // Under the row's label, on its axis. A line tall even when a
-        // first sync leaves it nothing to say, so the rows below stay put.
-        collapsed ? "sr-only" : "flex min-h-[1.375rem] gap-1.5 pb-1.5 pl-10 pr-3",
-      )}
-    >
-      {warned && !collapsed && (
-        // As tall as a line of text, so the glyph sits on the first.
-        <span className="flex h-4 items-center">
-          <SyncGlyph state={warned} />
+    <RailFold folded={folded}>
+      <span
+        id={id}
+        data-sync-line={fresh.state}
+        className={clsx(
+          // Under the row's label, on its axis. A line tall even when a
+          // first sync leaves it nothing to say, so the rows below stay put.
+          "flex min-h-[1.375rem] gap-1.5 whitespace-nowrap pb-1.5 pl-[42px] pr-3 pt-0.5 short:pt-0",
+          "font-ui text-xs font-medium tracking-wide",
+          warned ? "text-pending" : "text-muted",
+          className,
+        )}
+      >
+        {warned && (
+          // As tall as a line of text, so the glyph sits on the first.
+          <span className="flex h-4 items-center">
+            <SyncGlyph state={warned} />
+          </span>
+        )}
+        <span className="flex min-w-0 flex-col">
+          {lines.map((line) => (
+            // A line of its own here, the end of a sentence in the
+            // tooltip: the capital is this line's.
+            <span key={line} className="block first-letter:uppercase">
+              {line}
+            </span>
+          ))}
         </span>
-      )}
-      <span className="flex min-w-0 flex-col">
-        {lines.map((line) => (
-          <span key={line}>{line}</span>
-        ))}
       </span>
-    </p>
+    </RailFold>
   );
 }
 
@@ -376,7 +433,7 @@ function NavItem({
         "group relative flex w-full cursor-pointer items-center rounded-md text-left font-ui text-sm font-medium",
         "transition-colors disabled:cursor-default",
         !busy && "disabled:opacity-40",
-        collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
+        RAIL_ROW,
         active
           ? "bg-sunken text-text"
           : "text-muted enabled:hover:bg-sunken/60 enabled:hover:text-text",
@@ -388,8 +445,10 @@ function NavItem({
           className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary"
         />
       )}
-      <span className={clsx("shrink-0", active && "text-primary")}>{icon}</span>
-      {!collapsed && <span className="truncate">{label}</span>}
+      {/* A flex box, so an icon wrapped in another box keeps no line
+          under it and sits on the label's axis. */}
+      <span className={clsx("flex shrink-0", active && "text-primary")}>{icon}</span>
+      <RailLabel collapsed={collapsed}>{label}</RailLabel>
     </button>
   );
 }
@@ -398,14 +457,39 @@ function NavItem({
     screen: the way to it is the list. */
 const ANOTHER_ALERT = "Another wallet has a timelock alert";
 
-/** The second line of a wallet: its balance, and the mark of a near
-    timelock at its right. The balance is never cut for the mark, which
-    goes under it when the line is too short for both. */
-function BalanceLine({ balance, alert }: { balance: string; alert?: TimelockAlert }) {
+/** Under the wallet on screen, a near timelock, in the sentence of the
+    phone and of the notification. The most pressing one of another
+    wallet stands under that wallet's name, so it is never taken for this
+    one's. It belongs to the button that opens the list, where that wallet
+    is; the button's description says it to a screen reader. */
+function AlertLine({
+  alert,
+  of,
+  className,
+}: {
+  alert: TimelockAlert;
+  /** The other wallet it is about; absent for the one on screen. */
+  of?: string;
+  className?: string;
+}) {
+  const words = alertWords(alert);
   return (
-    <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
-      <span className="tabular truncate text-[11px] text-muted">{balance}</span>
-      {alert && <TimelockMark alert={alert} />}
+    <span
+      title={of === undefined ? words : `${of}: ${words}`}
+      data-timelock-line={of === undefined ? "own" : "other"}
+      className={clsx(
+        "flex w-full items-center overflow-hidden border-t border-border/60 pl-[15px] pr-3 text-[11px] leading-4",
+        of === undefined ? "h-7" : "h-11",
+        className,
+      )}
+    >
+      <span className="text-pending">
+        <TimelockGlyph alert={alert} size={14} />
+      </span>
+      <span className="ml-[17px] flex min-w-0 flex-1 flex-col text-left">
+        {of !== undefined && <span className="truncate text-text">{of}</span>}
+        <span className="tabular truncate text-pending">{words}</span>
+      </span>
     </span>
   );
 }
@@ -436,6 +520,7 @@ function WalletSwitcher({
       : isFirstSync(syncOf(wallet.id), wallet)
         ? UNKNOWN
         : formatAmount(wallet.cached.balance.total, unit);
+  const { folded, place } = useFold(collapsed);
   const [open, setOpen] = useState(false);
   // The menu fades out like every anchored panel; while it leaves it is
   // out of reach of the keyboard and of assistive technologies.
@@ -509,20 +594,20 @@ function WalletSwitcher({
 
   if (wallets.length === 0) {
     return (
-      <div className={collapsed ? "px-2" : "px-3"}>
+      <div className="px-2.5">
         <button
           type="button"
           onClick={() => setAddWalletOpen(true)}
           title={collapsed ? "Add a wallet" : undefined}
           aria-label="Add a wallet"
           className={clsx(
-            "flex w-full cursor-pointer items-center rounded-md border border-dashed border-border",
+            // The sign stands on the axis of the icons below, folded or not.
+            "flex h-10 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-md border border-dashed border-border px-[13px]",
             "font-ui text-sm text-muted transition-colors hover:bg-sunken/60 hover:text-text",
-            collapsed ? "h-10 justify-center" : "gap-2 px-3 py-2.5",
           )}
         >
           <Plus size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
-          {!collapsed && "Add a wallet"}
+          <RailLabel collapsed={collapsed}>Add a wallet</RailLabel>
         </button>
       </div>
     );
@@ -542,61 +627,72 @@ function WalletSwitcher({
       // The name covers what is written inside: the alerts are told beside.
       aria-describedby={alertLines.length > 0 ? alertsId : undefined}
       className={clsx(
-        "flex w-full cursor-pointer items-center rounded-md bg-sunken/70",
+        "flex w-full cursor-pointer flex-col rounded-md bg-sunken/70",
         "transition-colors hover:bg-sunken",
-        collapsed ? "h-10 justify-center" : "gap-2.5 px-3 py-2",
       )}
     >
+      {/* The glyph stands on the axis of the icons below, folded or not. */}
       <span
-        aria-hidden
-        className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
-      >
-        {/* `data-icon` names the glyph for a test, which should not read
-            a class. */}
-        <ActiveGlyph size={16} strokeWidth={1.5} data-icon={active?.icon ?? "wallet"} />
-        {/* Folded, the words have no room: the glyph stays, at the corner,
-            like the mark of an old sync. */}
-        {collapsed && (activeMark ?? otherMark) && (
-          <span
-            data-timelock-corner
-            className="absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending"
-          >
-            <TimelockGlyph alert={(activeMark ?? otherMark)!} size={14} />
-          </span>
+        className={clsx(
+          "flex w-full items-center gap-2.5 pl-2 motion-safe:transition-[height]",
+          RAIL_GLIDE,
+          folded ? "h-10 pr-2" : "h-[52px] pr-3",
         )}
-      </span>
-      {!collapsed && (
-        <>
-          <span className="flex min-w-0 flex-1 flex-col text-left">
-            <span data-full-name className="truncate font-ui text-sm font-medium text-text">
-              {active?.name ?? "Select a wallet"}
-            </span>
-            {active && <BalanceLine balance={balanceOf(active)} alert={activeMark} />}
-          </span>
-          {otherMark && (
+      >
+        <span
+          aria-hidden
+          className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
+        >
+          {/* `data-icon` names the glyph for a test, which should not read
+              a class. */}
+          <ActiveGlyph size={16} strokeWidth={1.5} data-icon={active?.icon ?? "wallet"} />
+          {/* Folded, the words have no room and the glyph stays, at the
+              corner, like the mark of an old sync. */}
+          {folded && (activeMark ?? otherMark) && (
             <span
-              title={ANOTHER_ALERT}
-              data-timelock-other
-              className="inline-flex shrink-0 text-pending"
+              data-timelock-corner
+              className={clsx(
+                "absolute -bottom-1 -right-1.5 rounded-full bg-shell text-pending",
+                place,
+              )}
             >
-              <TimelockGlyph alert={otherMark} size={14} />
+              <TimelockGlyph alert={(activeMark ?? otherMark)!} size={14} />
             </span>
           )}
-          <ChevronsUpDown
-            size={14}
-            strokeWidth={1.5}
-            aria-hidden
-            className="shrink-0 text-muted"
+        </span>
+        <RailLabel collapsed={collapsed} className="flex flex-1 flex-col text-left">
+          <span data-full-name className="truncate font-ui text-sm font-medium text-text">
+            {active?.name ?? "Select a wallet"}
+          </span>
+          {active && (
+            <span className="tabular truncate text-[11px] text-muted">{balanceOf(active)}</span>
+          )}
+        </RailLabel>
+        <RailLabel collapsed={collapsed} className="shrink-0 text-muted">
+          <ChevronsUpDown size={14} strokeWidth={1.5} aria-hidden />
+        </RailLabel>
+      </span>
+      <RailFold folded={folded}>
+        {activeMark && <AlertLine alert={activeMark} className={place} />}
+        {otherMark && (
+          <AlertLine
+            alert={otherMark}
+            of={wallets.find((wallet) => wallet.id === otherMark.wallet_id)?.name ?? ""}
+            className={place}
           />
-        </>
-      )}
+        )}
+      </RailFold>
     </button>
   );
 
   return (
-    <div ref={rootRef} className={clsx("relative", collapsed ? "px-2" : "px-3")}>
-      {/* Folded, the button's title names the wallet: no text to cut. */}
-      {active && !collapsed ? (
+    <div
+      ref={rootRef}
+      className="relative px-2.5"
+    >
+      {/* Folded, there is no name to cut and it opens nothing: the
+          button's title names the wallet. */}
+      {active ? (
         <FullNameTooltip name={active.name}>{switcher}</FullNameTooltip>
       ) : (
         switcher
@@ -617,7 +713,9 @@ function WalletSwitcher({
           className={clsx(
             "absolute z-40 flex max-h-[60vh] flex-col rounded-md bg-surface p-1.5 shadow-overlay",
             menu.leaving ? "pointer-events-none animate-menu-out" : "animate-menu-in",
-            collapsed ? "left-full top-0 ml-2 w-64" : "left-3 right-3 top-full mt-1.5",
+            // Wider than the rail it opens from: names are what is being
+            // chosen, and a grip and a check stand beside them.
+            collapsed ? "left-full top-0 ml-2 w-72" : "left-2.5 top-full mt-1.5 w-72",
           )}
         >
           {/* Only the wallets scroll: "Add a wallet" stays in sight under
@@ -630,6 +728,7 @@ function WalletSwitcher({
           >
           {[...raised, ...rest].map((wallet, position) => {
             const current = wallet.id === activeWalletId;
+            const alert = markOf(wallet.id);
             const Glyph = walletGlyph(wallet.icon);
             // Its place among the rows that move; a raised one has none.
             const index = position - raised.length;
@@ -660,9 +759,8 @@ function WalletSwitcher({
                       openWallet(wallet.id);
                     }}
                     className={clsx(
-                      "flex w-full cursor-pointer items-center gap-2.5 rounded-md py-2 pl-2.5 text-left",
+                      "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left",
                       "transition-colors group-hover:bg-sunken/70",
-                      movable && !held ? "pr-10" : "pr-2.5",
                       current ? "bg-sunken/50" : undefined,
                     )}
                   >
@@ -675,18 +773,33 @@ function WalletSwitcher({
                     />
                     {/* Two lines: the name gets the full width, the balance
                         reads below it — names are the thing being chosen. */}
-                    <span className="flex min-w-0 flex-1 flex-col">
+                    <span
+                      className={clsx(
+                        "flex min-w-0 flex-1 flex-col",
+                        // A long name makes room for the grip under the
+                        // pointer; at the check there is room already.
+                        movable && !held && !current && "group-hover:pr-6",
+                      )}
+                    >
                       <span data-full-name className="truncate font-ui text-sm font-medium text-text">
                         {wallet.name}
                       </span>
-                      <BalanceLine balance={balanceOf(wallet)} alert={markOf(wallet.id)} />
+                      <span className="tabular truncate text-[11px] text-muted">
+                        {balanceOf(wallet)}
+                      </span>
+                      {alert && <TimelockMark alert={alert} />}
                     </span>
                     {current && (
+                      // The grip takes its place under the pointer: the
+                      // row keeps the ground of the one on screen.
                       <Check
                         size={14}
                         strokeWidth={2}
                         aria-hidden
-                        className="shrink-0 text-primary"
+                        className={clsx(
+                          "shrink-0 text-primary",
+                          movable && !held && "transition-opacity group-hover:opacity-0",
+                        )}
                       />
                     )}
                   </button>
@@ -698,7 +811,7 @@ function WalletSwitcher({
                     title="Drag to reorder"
                     {...drag.handleProps(index)}
                     className={clsx(
-                      "absolute right-0 top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-sm text-muted",
+                      "absolute -right-[3px] top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-sm text-muted",
                       "transition-opacity group-hover:opacity-100",
                       dragging ? "cursor-grabbing opacity-100" : "cursor-grab opacity-0",
                     )}

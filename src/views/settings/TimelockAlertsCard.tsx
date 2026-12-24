@@ -259,9 +259,10 @@ function ThresholdField({
         inputMode="numeric"
         aria-label={label}
         aria-describedby={describedBy}
-        className="field-focus selectable tabular h-11 w-24 rounded-sm border border-transparent bg-sunken px-3 text-right font-ui text-sm text-text"
+        className="field-focus selectable tabular h-9 w-24 rounded-sm border border-transparent bg-sunken px-3 text-right font-ui text-sm font-medium text-text"
       />
       <Select
+        size="sm"
         value={unit}
         label={`${label}, unit`}
         className="w-28"
@@ -394,6 +395,7 @@ function WalletRow({
           </span>
         </span>
         <Select
+          size="sm"
           value={mode}
           label={`Timelock alerts of ${wallet.name}`}
           className="w-44 shrink-0"

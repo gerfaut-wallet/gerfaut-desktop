@@ -68,7 +68,7 @@ export function Balance({ sats }: { sats: number }) {
   const primary = unit === "btc" ? formatBtc(sats) : formatSats(sats);
   return (
     <div className="selectable">
-      <div className="tabular text-2xl font-semibold leading-[1.1] tracking-[-0.02em] text-text">
+      <div className="tabular text-amount font-semibold leading-[1.1] tracking-[-0.02em] text-text">
         {masked ? MASKED : primary}
         {unit === "btc" && (
           <span className="ml-1.5 font-ui text-[13px] font-normal text-muted">BTC</span>

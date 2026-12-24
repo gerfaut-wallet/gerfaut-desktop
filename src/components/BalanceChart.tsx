@@ -4,14 +4,21 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatAmount, formatTimestamp } from "../lib/format";
 import type { Unit } from "../lib/format";
 import type { BalancePoint } from "../lib/series";
-import { dateTicks, formatCompact, niceLevels } from "../lib/ticks";
+import { dateScale, formatCompact, niceLevels } from "../lib/ticks";
 
 /** Room above the top level, enough for the hover dot. */
 const PAD_TOP = 8;
 /** The x-axis band under the floor: tick marks, a gap, an 11px label. */
-const PAD_BOTTOM = 26;
-/** Length of a tick mark. */
-const TICK = 4;
+const PAD_BOTTOM = 28;
+/** Length of a dated mark, and of the graduations between two of them,
+    the longer ones where a month opens. */
+const TICK = 7;
+const HALF_TICK = 5;
+const MINOR_TICK = 3;
+/** How far the last balance runs on past its own moment: a change that
+    just came shows as a step, and what stands now is held, not a dot
+    over the end of the line. */
+const TAIL = 10;
 /** Axis type size — the smallest the system sets, one under `label` —
     and the width of one of its tabular glyphs: near enough to size the
     gutter and to keep a label inside the plot. */
@@ -28,8 +35,9 @@ type Anchor = "start" | "middle" | "end";
 /** Balance of the wallet over its loaded life, in the display unit: a
     step line — a balance jumps, it never slopes — over a zero floor,
     ruled at a few round levels and dated at a few calendar marks. The
-    pointer or the arrow keys read one point exactly. The parent hides
-    this entirely while amounts are masked. */
+    pointer or the arrow keys read one point exactly. It takes the height
+    its flex column leaves. The parent hides this entirely while amounts
+    are masked. */
 export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: Unit }) {
   const plotRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -70,7 +78,8 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
     const top = Math.max(levels[levels.length - 1].sats, 1);
     const t0 = points[0].t;
     const t1 = points[points.length - 1].t;
-    const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * plotWidth;
+    const run = plotWidth - TAIL;
+    const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * run;
     const y = (sats: number) => floor - (sats / top) * plotHeight;
     let line = `M0,${y(points[0].sats).toFixed(1)}`;
     for (let i = 1; i < points.length; i += 1) {
@@ -81,13 +90,27 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
     const maxTicks = Math.max(2, Math.min(6, Math.floor(plotWidth / TICK_ROOM)));
     // A label is anchored so that it never leaves the plot: a tick at
     // the edge writes away from it.
-    const ticks = dateTicks(t0, t1, maxTicks).map((tick) => {
+    const scale = dateScale(t0, t1, maxTicks);
+    const ticks = scale.ticks.map((tick) => {
       const px = x(tick.t);
       const half = (tick.label.length * GLYPH) / 2;
       const anchor: Anchor = px - half < 0 ? "start" : px + half > plotWidth ? "end" : "middle";
       return { ...tick, x: px, anchor };
     });
-    return { width, height, plotWidth, floor, x, y, line, area, levels, ticks };
+    return {
+      width,
+      height,
+      plotWidth,
+      run,
+      floor,
+      x,
+      y,
+      line,
+      area,
+      levels,
+      ticks,
+      minors: scale.minors.map(({ t, half }) => ({ at: x(t), reach: half ? HALF_TICK : MINOR_TICK })),
+    };
   }, [points, size, unit]);
 
   const hovered = cursor !== null ? points[cursor] : null;
@@ -98,7 +121,7 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
     const px = clientX - rect.left;
     const t0 = points[0].t;
     const t1 = points[points.length - 1].t;
-    const t = t0 + (px / Math.max(1, geometry.plotWidth)) * (t1 - t0);
+    const t = t0 + (px / Math.max(1, geometry.run)) * (t1 - t0);
     // Step semantics: the balance at t is the last point at or before it.
     let best = 0;
     for (let i = 0; i < points.length; i += 1) {
@@ -146,7 +169,7 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
       aria-label="Balance history chart"
       aria-describedby={hintId}
       tabIndex={0}
-      className="relative h-full min-h-[140px] select-none rounded-md"
+      className="relative min-h-[104px] flex-1 select-none rounded-md"
       onPointerMove={(event) => locate(event.clientX)}
       onPointerLeave={() => setCursor(null)}
       onKeyDown={onKeyDown}
@@ -165,7 +188,9 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
           height={geometry.height}
           role="img"
           aria-label={`Wallet balance over time, currently ${formatAmount(points[points.length - 1].sats, unit)}`}
-          className="block"
+          // Out of the flow: what it was drawn at must not hold the
+          // panel at that height when the window gets lower.
+          className="absolute left-0 top-0"
         >
           <defs>
             <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -187,6 +212,18 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
                 y1={geometry.y(level.sats)}
                 y2={geometry.y(level.sats)}
               />
+            ))}
+          </g>
+          {/* The time axis is a ruler: a long mark at a date, short ones
+              between two. */}
+          <g
+            stroke="var(--color-muted)"
+            strokeOpacity={0.55}
+            strokeWidth={1}
+            shapeRendering="crispEdges"
+          >
+            {geometry.minors.map(({ at, reach }) => (
+              <line key={at} x1={at} x2={at} y1={geometry.floor} y2={geometry.floor + reach} />
             ))}
             {geometry.ticks.map((tick) => (
               <line key={tick.t} x1={tick.x} x2={tick.x} y1={geometry.floor} y2={geometry.floor + TICK} />
@@ -224,6 +261,18 @@ export function BalanceChart({ points, unit }: { points: BalancePoint[]; unit: U
             strokeLinejoin="round"
             strokeLinecap="round"
           />
+          {/* Where the wallet stands now: the figure above the curve,
+              found on it. The hover dot takes over while a point is read. */}
+          {!hovered && (
+            <circle
+              cx={geometry.plotWidth}
+              cy={geometry.y(points[points.length - 1].sats)}
+              r={3.5}
+              fill="var(--color-primary)"
+              stroke="var(--color-surface)"
+              strokeWidth={1.5}
+            />
+          )}
           {hovered && (
             <g>
               <line
