@@ -49,7 +49,7 @@ import { SaveFailure } from "./settings/primitives";
 /** The `label` style: section names, roles, the estimated date. */
 const LABEL = "font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted";
 
-const CARDS = "grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] items-start gap-4";
+const CARDS = "grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4";
 
 /** What the descriptor says: who can spend, under which locks, and
     whether each path is open right now. One page for every wallet, a
@@ -229,8 +229,6 @@ const GLYPH = { check: Check, clock: Clock, coins: Coins, lock: Lock };
 function BranchCard({ branch, keys }: { branch: PolicyBranch; keys: PolicyKey[] }) {
   const outline = conditionOutline(branch.condition, keys);
   const named = conditionKeys(branch.condition, keys);
-  // One key alone: its chip is the whole condition, name and all.
-  const lone = branch.condition.kind === "key" && named.length > 0;
   const timer = countdown(branch);
   const status = branchStatus(branch);
   const Glyph = GLYPH[status.glyph];
@@ -262,20 +260,18 @@ function BranchCard({ branch, keys }: { branch: PolicyBranch; keys: PolicyKey[] 
           </div>
         </div>
 
-        {!lone && (
-          <div>
-            <p className="font-ui text-sm leading-snug text-text">{outline.text}</p>
-            {outline.items.length > 0 && (
-              <ul className="mt-2 flex flex-col gap-1 border-l border-border pl-3">
-                {outline.items.map((item) => (
-                  <li key={item} className="font-ui text-sm text-text">
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        <div>
+          <p className="font-ui text-sm leading-snug text-text">{outline.text}</p>
+          {outline.items.length > 0 && (
+            <ul className="mt-2 flex flex-col gap-1 border-l border-border pl-3">
+              {outline.items.map((item) => (
+                <li key={item} className="font-ui text-sm text-text">
+                  {item}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
 
         {named.length > 0 && (
           <ul aria-label="Keys of this path" className="flex flex-wrap gap-1.5">
