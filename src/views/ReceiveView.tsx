@@ -499,7 +499,7 @@ function ReusedNote({
           ? "1 address was used for more than one payment."
           : `${groupThousands(String(count))} addresses were used for more than one payment.`}
       </span>
-      <span className="mt-0.5 block text-pretty text-xs">
+      <span className="mt-0.5 block text-pretty">
         Anyone who knows such an address can link its payments together. Your bitcoin is not at
         risk, and anyone can pay an old address without asking you. Give a new address each time
         to keep the next payments apart.
