@@ -23,7 +23,7 @@ export function Toast() {
   return createPortal(
     <output
       aria-hidden={leaving || undefined}
-      className={`shell-rail fixed bottom-16 left-1/2 z-[100] -translate-x-1/2 rounded-md bg-background px-4 py-2 font-ui text-sm text-text ${
+      className={`shell-rail fixed bottom-24 left-1/2 z-[100] -translate-x-1/2 rounded-md bg-background px-4 py-2 font-ui text-sm text-text ${
         leaving ? "pointer-events-none animate-surface-out" : "animate-surface-in"
       }`}
     >
