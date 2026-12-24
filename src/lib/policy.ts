@@ -26,12 +26,32 @@ import type {
 /** Ten minutes a block: the basis of every block-to-time estimate. */
 export const BLOCK_SECONDS = 600;
 
-/** The longest required relative lock of a branch, in seconds: the
-    wait that decides when one of its coins opens. Zero without one. */
+/** The locks along the "and"s of a branch's condition: those no other
+    way of meeting it goes around. `required` says less, that a lock
+    holds the branch back: two locks either of which is enough both
+    carry it. The core lists the locks of a branch in the order its
+    condition names them, and that place tells them apart. */
+function lockedTogether(branch: PolicyBranch): Timelock[] {
+  const together: boolean[] = [];
+  const walk = (condition: Condition, bound: boolean) => {
+    if (condition.kind === "after" || condition.kind === "older") together.push(bound);
+    if (condition.kind !== "thresh") return;
+    for (const item of condition.items) walk(item, bound && condition.k === condition.n);
+  };
+  walk(branch.condition, true);
+  return branch.timelocks.filter((_, position) => together[position]);
+}
+
+/** The longest relative lock every coin of a branch has to wait, in
+    seconds: the wait that decides when one of them opens. Zero without
+    one, and when another lock can open the branch in its place: which
+    of the two a coin waits for is not known here. */
 function relativeWait(branch: PolicyBranch): number {
+  const together = lockedTogether(branch);
+  if (branch.timelocks.some((lock) => lock.required && !together.includes(lock))) return 0;
   let total = 0;
-  for (const timelock of branch.timelocks) {
-    if (!timelock.required || timelock.lock.kind !== "relative") continue;
+  for (const timelock of together) {
+    if (timelock.lock.kind !== "relative") continue;
     const inner = timelock.lock.lock;
     total = Math.max(total, inner.kind === "blocks" ? inner.blocks * BLOCK_SECONDS : inner.seconds);
   }
@@ -82,7 +102,7 @@ function keyThreshold(condition: Condition): { k: number; n: number } | null {
     (item) => item.kind === "key" || item.kind === "thresh",
   );
   if (members.length === 1) return keyThreshold(members[0]);
-  if (members.every((item) => item.kind === "key")) {
+  if (members.length > 0 && members.every((item) => item.kind === "key")) {
     return { k: members.length, n: members.length };
   }
   return null;
@@ -391,7 +411,7 @@ function isNamedRole(role: BranchRole): role is NamedRole {
 
 /** One branch as a sentence: who can spend, then under what lock. */
 function branchSentence(branch: PolicyBranch, snapshot: PolicySnapshot): string {
-  const clauses = branch.timelocks.filter((timelock) => timelock.required).map(lockClause);
+  const clauses = lockedTogether(branch).map(lockClause);
   const secret = branch.state.kind === "needs_preimage";
   if (secret) clauses.push(...preimageClauses(branch.condition));
   const tail = clauses.length > 0 ? ` ${joinWords(clauses, "and")}` : "";
@@ -617,8 +637,10 @@ function stateWords(branch: PolicyBranch): string {
     case "per_coin":
       if (state.next) return known(state.next) ? `in ${remainingTime(state.next)}` : "locked";
       return state.locked === 0 && state.waiting === 0 ? "unlocked" : "waiting for a block";
-    case "no_coins":
-      return `after ${durationWords(relativeWait(branch))}`;
+    case "no_coins": {
+      const wait = relativeWait(branch);
+      return wait > 0 ? `after ${durationWords(wait)}` : "locked";
+    }
     case "needs_preimage":
       return "needs a secret";
   }
