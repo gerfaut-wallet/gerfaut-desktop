@@ -8,7 +8,7 @@
 //! drawn from its [`NoticeId`], and the next notice of that payment
 //! replaces it, as the id does on Linux. A notice about the timelocks of
 //! a wallet carries a tag of that wallet's own, for the same reason, and
-//! another when it goes beside one that presses more.
+//! another when it goes beside those that press more.
 //!
 //! The tag names the payment without saying which: a keyed hash of the
 //! wallet and the txid, under a key drawn when the process starts.
@@ -56,7 +56,7 @@ impl Tags {
     pub(crate) fn for_notice(&self, notice: &Notice) -> Option<String> {
         match notice.kind {
             NoticeKind::Timelock => notice.wallet_id.as_ref().map(|wallet_id| {
-                let place = ("timelock", wallet_id, notice.beside);
+                let place = ("timelock", wallet_id, notice.behind);
                 format!("{:016x}", self.key.hash_one(place))
             }),
             NoticeKind::Transaction | NoticeKind::Dropped => {
@@ -180,7 +180,7 @@ mod tests {
             id,
             wallet_id: wallet_id.map(str::to_owned),
             opened: Vec::new(),
-            beside: false,
+            behind: 0,
         };
         let tags = Tags::default();
         let of =
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(tag.len(), 16);
         // One that can wait does not take the place of one that presses.
         let waits = Notice {
-            beside: true,
+            behind: 1,
             ..notice(NoticeKind::Timelock, None, Some("w1"))
         };
         assert_ne!(tags.for_notice(&waits).unwrap(), tag);

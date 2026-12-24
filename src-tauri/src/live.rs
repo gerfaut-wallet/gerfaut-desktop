@@ -297,18 +297,18 @@ impl ServerId for notify_rust::NotificationHandle {
     }
 }
 
-/// The notices of this run still on the server: one per payment, and two
-/// per wallet about its timelocks at most, the one that presses and the
-/// one beside it, each replaced by a later notice of its kind; and the
-/// lines that count the rest of a sync, each with the wallet it is about.
+/// The notices of this run still on the server: one per payment and a
+/// few per wallet about its timelocks, by how many press more, each
+/// replaced by a later one filed the same; and the lines that count the
+/// rest of a sync, each with the wallet it is about.
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
     payments: HashMap<NoticeId, H>,
     /// The payments whose notice tells an amount.
     amounts: HashSet<NoticeId>,
-    /// By wallet id, and whether it stands beside a more pressing one.
-    timelocks: HashMap<(String, bool), H>,
+    /// By wallet id, and how many of its notices press more.
+    timelocks: HashMap<(String, u8), H>,
     lines: Vec<(String, H)>,
 }
 
@@ -337,7 +337,7 @@ impl<H: ServerId> Shown<H> {
         match notice.kind {
             NoticeKind::Timelock => self
                 .timelocks
-                .get(&(notice.wallet_id.clone()?, notice.beside))
+                .get(&(notice.wallet_id.clone()?, notice.behind))
                 .map(ServerId::server_id),
             NoticeKind::Transaction | NoticeKind::Dropped => self.server_id(notice.id.as_ref()?),
         }
@@ -348,7 +348,7 @@ impl<H: ServerId> Shown<H> {
     fn keep(&mut self, notice: Notice, handle: H) {
         match (notice.kind, notice.wallet_id) {
             (NoticeKind::Timelock, Some(wallet_id)) => {
-                let place = (wallet_id, notice.beside);
+                let place = (wallet_id, notice.behind);
                 if self.timelocks.len() >= MAX_SHOWN && !self.timelocks.contains_key(&place) {
                     self.timelocks.clear();
                 }
@@ -380,9 +380,11 @@ impl<H: ServerId> Shown<H> {
         self.payments = kept;
         self.amounts.retain(|id| id.wallet_id != wallet_id);
         closing.extend(gone.into_values());
-        for beside in [false, true] {
-            closing.extend(self.timelocks.remove(&(wallet_id.to_owned(), beside)));
-        }
+        let (gone, kept): (HashMap<_, _>, HashMap<_, _>) = std::mem::take(&mut self.timelocks)
+            .into_iter()
+            .partition(|((wallet, _), _)| wallet == wallet_id);
+        self.timelocks = kept;
+        closing.extend(gone.into_values());
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
             .into_iter()
             .partition(|(wallet, _)| wallet == wallet_id);
@@ -1143,7 +1145,7 @@ mod tests {
             id,
             wallet_id: wallet_id.map(str::to_owned),
             opened: Vec::new(),
-            beside: false,
+            behind: 0,
         }
     }
 
@@ -1180,9 +1182,9 @@ mod tests {
         shown.keep(more.clone(), Shows(9));
         assert_eq!(shown.replaced_by(&more), None);
 
-        // One that can wait stands beside the one that presses.
+        // One that can wait stands beside those that press.
         let waits = Notice {
-            beside: true,
+            behind: 2,
             ..timelock("w1")
         };
         assert_eq!(shown.replaced_by(&waits), None);
@@ -1401,7 +1403,7 @@ mod tests {
                 id: Some(id.clone()),
                 wallet_id: Some(wallet.id.clone()),
                 opened: Vec::new(),
-                beside: false,
+                behind: 0,
             }]
         );
 
@@ -1415,7 +1417,7 @@ mod tests {
                 id: Some(id.clone()),
                 wallet_id: Some(wallet.id.clone()),
                 opened: Vec::new(),
-                beside: false,
+                behind: 0,
             }]
         );
 
@@ -1514,7 +1516,7 @@ mod tests {
                 title: "Savings".to_owned(),
                 body: body.to_owned(),
                 opened: Vec::new(),
-                beside: false,
+                behind: 0,
             };
             shown.keep(notice, Shows(server_id));
         };
