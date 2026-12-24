@@ -143,7 +143,7 @@ function sendFailureWords(error: unknown): { headline: string; advice?: string }
   return {
     headline: "This transaction may have been sent.",
     advice:
-      "No server said whether it took it. Sync before you pay again. Broadcasting this same transaction again is safe.",
+      "No server confirmed that it took it. Sync before you pay again. Broadcasting this same transaction again is safe.",
   };
 }
 

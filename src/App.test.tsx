@@ -4108,7 +4108,7 @@ describe("broadcast page", () => {
       },
       said: [
         "This transaction may have been sent.",
-        "Sync before you pay again.",
+        "No server confirmed that it took it. Sync before you pay again.",
         "Broadcasting this same transaction again is safe.",
         "the server closed the connection",
       ],
