@@ -1082,6 +1082,9 @@ export type TxSeverity = "alert" | "info";
 export interface TxWarning {
   kind: TxWarningKind;
   message: string;
+  /** The same caution with its amounts hidden, for a screen that hides
+      them. Null when `message` tells none. */
+  masked_message: string | null;
   /** The tone to read it in, derived from `kind` by the core. A screen
       takes it as given: a kind added later must not fall through a
       hand-written table into a tone nobody chose. */

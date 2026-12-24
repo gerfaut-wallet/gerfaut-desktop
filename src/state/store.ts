@@ -204,12 +204,12 @@ function persist(key: string, value: string) {
   void ipc.setAppPref(key, value).catch(() => {});
 }
 
-/** Writes a preference the window alone reads, shown at once, and lets
-    a refusal go the same way: putting it back would undo what was
-    asked — amounts shown again under "Hide amounts". The two the Rust
-    side acts on, the alerts, are written by `setNotifyNewTx` and
-    `setNotifyTimelocks`, which say a refusal; the two the price is asked
-    by, by `setPair`. */
+/** Writes a preference shown at once, and lets a refusal go the same
+    way: putting it back would undo what was asked — amounts shown again
+    under "Hide amounts", which the notifications follow whether it was
+    written or not. The two the Rust side acts on, the alerts, are
+    written by `setNotifyNewTx` and `setNotifyTimelocks`, which say a
+    refusal; the two the price is asked by, by `setPair`. */
 function persistShared(change: PreferencesChange) {
   void writePreferences(change).catch(() => {});
 }

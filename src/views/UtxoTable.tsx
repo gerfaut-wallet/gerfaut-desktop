@@ -60,6 +60,15 @@ function age(confirmations: number): string {
   return confirmations === 0 ? "In mempool" : formatBlocks(confirmations);
 }
 
+/** The latest coin first, and those of one block by their outpoint:
+    an order that owes nothing to what they are worth. */
+function latestFirst(a: UtxoInfo, b: UtxoInfo): number {
+  return (
+    a.confirmations - b.confirmations ||
+    (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.vout - b.vout)
+  );
+}
+
 /** Dense UTXO table at 40px a row: amount and fiat in columns of their
     own on one line, identifiers as bare mono text whose copy icon shows
     on row hover and on focus, Amount and Age sortable, the state first
@@ -92,15 +101,17 @@ export function UtxoTable({
     timed: timed !== null,
   });
   // Hidden amounts do not sort: the order alone would tell the biggest
-  // coin from the smallest.
+  // coin from the smallest. The core's own goes by amount too, so the
+  // latest coin comes first instead.
   const order = masked && sort?.key === "amount" ? null : sort;
+  const listed = masked ? [...utxos].sort(latestFirst) : utxos;
   const rows = order
-    ? [...utxos].sort((a, b) => {
+    ? [...listed].sort((a, b) => {
         const d =
           order.key === "amount" ? a.value_sats - b.value_sats : a.confirmations - b.confirmations;
         return order.dir === "ascending" ? d : -d;
       })
-    : utxos;
+    : listed;
   // None, then descending, then ascending, then back to the core's order.
   const cycle = (key: SortKey) =>
     setSort((s) =>

@@ -58,10 +58,12 @@ import { TRANSACTION_FILE_ACCEPT, TRANSACTION_FILE_HINT } from "../lib/importFil
 import { explorerTxUrl } from "../lib/explorer";
 import {
   MASKED,
+  MASKED_SPOKEN,
   NETWORK_LABEL,
   formatAmount,
   formatLocktime,
   groupThousands,
+  maskFigures,
   opReturnPreview,
   relativeTime,
   sumSats,
@@ -131,7 +133,7 @@ interface InputRefusal {
     confirms. Gerfaut signs nothing here: what comes in signed goes out
     untouched, and what comes in unsigned goes back to the signer. */
 export function BroadcastView({ network }: { network: Network }) {
-  const { showToast } = useUi();
+  const { masked, showToast } = useUi();
   const preview = usePreviewTransaction();
   const broadcast = useBroadcastTransaction();
   const recent = useRecentBroadcasts(network);
@@ -227,8 +229,8 @@ export function BroadcastView({ network }: { network: Network }) {
         : isKind(refusal.error, "private_material")
           ? { headline: PRIVATE_KEY_NOT_A_TRANSACTION }
           : { headline: sentence(errorMessage(refusal.error)) };
-  const broadcastError =
-    flow.phase === "ready" && flow.refusal ? errorMessage(flow.refusal) : null;
+  const refused = flow.phase === "ready" && flow.refusal ? errorMessage(flow.refusal) : null;
+  const broadcastError = refused && masked ? maskFigures(refused) : refused;
   /** What the transaction does, once the core has read it. */
   const read = flow.phase === "ready" || flow.phase === "sending" || flow.phase === "sent"
     ? flow.preview
@@ -263,7 +265,7 @@ export function BroadcastView({ network }: { network: Network }) {
               <Notice tone="info" role="alert" className="animate-swap">
                 <span className="font-medium">The network refused this transaction.</span>
                 <span className="selectable mt-0.5 block break-words font-data text-xs text-muted">
-                  {broadcastError}
+                  <MaskedWords text={broadcastError} />
                 </span>
               </Notice>
             )}
@@ -541,6 +543,18 @@ function previewOutputBranches(outputs: TxOutputPreview[]): TxBranch[] {
   );
 }
 
+/** A sentence that may hold a hidden amount, said in words to a screen
+    reader, which would spell the dots. */
+function MaskedWords({ text }: { text: string }) {
+  if (!text.includes(MASKED)) return text;
+  return (
+    <>
+      <span aria-hidden>{text}</span>
+      <span className="sr-only">{text.replaceAll(MASKED, MASKED_SPOKEN)}</span>
+    </>
+  );
+}
+
 function PreviewCard({ preview, network }: { preview: TxPreview; network: Network }) {
   const { masked, unit } = useUi();
   const amount = (sats: number | null) =>
@@ -629,7 +643,9 @@ function PreviewCard({ preview, network }: { preview: TxPreview; network: Networ
                 // the phone. The glyph only says what it is about.
                 <li key={warning.kind + warning.message}>
                   <Notice tone={warning.severity} icon={WARNING_ICON[warning.kind]}>
-                    {warning.message}
+                    <MaskedWords
+                      text={(masked && warning.masked_message) || warning.message}
+                    />
                     {advice ? ` ${advice}` : ""}
                   </Notice>
                 </li>

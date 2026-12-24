@@ -700,6 +700,7 @@ const txSeverity: Schema<ipc.TxSeverity> = literal("TxSeverity", "alert", "info"
 const txWarning = object<ipc.TxWarning>("TxWarning")({
   kind: txWarningKind,
   message: str,
+  masked_message: nullable(str),
   severity: txSeverity,
   blocking: bool,
 });

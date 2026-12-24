@@ -31,7 +31,7 @@ function warning(
   message: string,
   blocking = false,
 ): TxWarning {
-  return { kind, severity, message, blocking };
+  return { kind, severity, message, masked_message: null, blocking };
 }
 
 /** A signed transaction spending one watched coin, paying out and
@@ -830,6 +830,48 @@ describe("BroadcastView", () => {
     const user = mount();
     await preview(user);
     expect(screen.getByRole("region", { name: "Inputs" })).toHaveTextContent("Inputs (1) · •••••");
+  });
+
+  it("tells no amount in a caution once amounts are hidden", async () => {
+    const mismatch = "Input 0 is not what the PSBT says: it declares 10200 sats, not 100000 sats.";
+    const hidden = "Input 0 is not what the PSBT says: it declares •••••, not •••••.";
+    const unsigned = "The input carries no signature: the network will refuse this transaction.";
+    const user = mount({
+      ...PREVIEW,
+      warnings: [
+        { ...warning("input_mismatch", "alert", mismatch), masked_message: hidden },
+        warning("unsigned", "alert", unsigned, true),
+      ],
+    });
+    await preview(user);
+    const cautions = within(screen.getByRole("region", { name: "Before you send" }));
+    expect(cautions.getByText(mismatch)).toBeInTheDocument();
+
+    act(() => useUi.setState({ masked: true }));
+    expect(cautions.getByText(hidden)).toBeInTheDocument();
+    expect(cautions.queryByText(mismatch)).not.toBeInTheDocument();
+    // One that tells no amount reads as it does.
+    expect(cautions.getByText(unsigned)).toBeInTheDocument();
+  });
+
+  it("hides the figures of a refusal with the amounts, and keeps its reason", async () => {
+    const user = mount();
+    await preview(user);
+    mockIPC(() =>
+      Promise.reject({
+        kind: "broadcast",
+        message: "mempool.space refused the transaction: min relay fee not met, 1 < 141",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Broadcast" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Broadcast" }));
+    expect(await screen.findByText(/not met, 1 < 141$/)).toBeInTheDocument();
+
+    act(() => useUi.setState({ masked: true }));
+    expect(screen.queryByText(/1 < 141/)).not.toBeInTheDocument();
+    expect(screen.getByText(/not met, ••••• < •••••$/)).toBeInTheDocument();
+    expect(screen.getByText(/not met, Hidden amount < Hidden amount$/)).toBeInTheDocument();
   });
 
   it("carries the network and its own heading on the facts", async () => {

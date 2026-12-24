@@ -30,6 +30,8 @@
 //! when nothing else syncs them ([`keep_timelocks`]).
 
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -169,6 +171,9 @@ pub(crate) struct LiveAlerts {
     /// Held while the timelocks due are asked for and posted: what the
     /// core returns is never returned again, so one asks at a time.
     timelocks: tokio::sync::Mutex<()>,
+    /// The window hides the amounts, whether or not the vault could
+    /// write it down.
+    hidden: AtomicBool,
     #[cfg(target_os = "linux")]
     shown: std::sync::Mutex<Shown>,
     /// The tags this run posts its toasts under.
@@ -182,6 +187,7 @@ impl Default for LiveAlerts {
             task: tokio::sync::Mutex::new(None),
             announcer: std::sync::Mutex::new(Announcer::default()),
             timelocks: tokio::sync::Mutex::new(()),
+            hidden: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             shown: std::sync::Mutex::new(Shown::default()),
             #[cfg(windows)]
@@ -211,16 +217,62 @@ impl LiveAlerts {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .forget_wallet(wallet_id);
-            if !closing.is_empty() {
-                // The server is waited for on a thread of its own.
-                tauri::async_runtime::spawn_blocking(move || {
-                    for handle in closing {
-                        handle.close();
-                    }
-                });
-            }
+            close(closing);
         }
     }
+}
+
+impl LiveAlerts {
+    /// Follows what the window does with the amounts: hidden, no notice
+    /// tells one from now on, and those that did leave the screen.
+    pub(crate) fn hide_amounts(&self, hidden: bool) {
+        // First, so that a notice being posted meanwhile sees it, or is
+        // seen by the closing.
+        self.hidden.store(hidden, Ordering::SeqCst);
+        if hidden {
+            self.withdraw_amounts();
+        }
+    }
+
+    fn amounts_hidden(&self) -> bool {
+        self.hidden.load(Ordering::SeqCst)
+    }
+
+    /// Whether a notice written before the amounts were hidden would
+    /// still tell one. Asked at the moment it is shown.
+    pub(crate) fn withholds(&self, body: &str) -> bool {
+        self.amounts_hidden() && tells_amount(body)
+    }
+
+    /// Closes the notices that tell an amount on the notification server,
+    /// posted before amounts were hidden. The others stay. On Windows and
+    /// macOS what is in the system's list stays there, as for a removed
+    /// wallet.
+    fn withdraw_amounts(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            let closing = self
+                .shown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take_amounts();
+            close(closing);
+        }
+    }
+}
+
+/// Closes notices on the notification server, which is waited for on a
+/// thread of its own.
+#[cfg(target_os = "linux")]
+fn close(notices: Vec<notify_rust::NotificationHandle>) {
+    if notices.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        for handle in notices {
+            handle.close();
+        }
+    });
 }
 
 /// Payments whose notice the notification server may still show, and
@@ -253,6 +305,8 @@ impl ServerId for notify_rust::NotificationHandle {
 #[derive(Debug)]
 pub(crate) struct Shown<H = notify_rust::NotificationHandle> {
     payments: HashMap<NoticeId, H>,
+    /// The payments whose notice tells an amount.
+    amounts: HashSet<NoticeId>,
     /// By wallet id.
     timelocks: HashMap<String, H>,
     lines: Vec<(String, H)>,
@@ -263,6 +317,7 @@ impl<H> Default for Shown<H> {
     fn default() -> Self {
         Shown {
             payments: HashMap::new(),
+            amounts: HashSet::new(),
             timelocks: HashMap::new(),
             lines: Vec::new(),
         }
@@ -298,8 +353,21 @@ impl<H: ServerId> Shown<H> {
                 }
                 self.timelocks.insert(wallet_id, handle);
             }
-            (_, wallet_id) => self.remember(notice.id, wallet_id.as_deref(), handle),
+            (_, wallet_id) => {
+                let told = notice.id.clone().filter(|_| tells_amount(&notice.body));
+                self.remember(notice.id, wallet_id.as_deref(), handle);
+                self.amounts.extend(told);
+            }
         }
+    }
+
+    /// Takes the notices that tell an amount out, for the caller to
+    /// close.
+    fn take_amounts(&mut self) -> Vec<H> {
+        std::mem::take(&mut self.amounts)
+            .iter()
+            .filter_map(|id| self.payments.remove(id))
+            .collect()
     }
 
     /// Takes the notices of a wallet out, for the caller to close.
@@ -309,6 +377,7 @@ impl<H: ServerId> Shown<H> {
             .into_iter()
             .partition(|(id, _)| id.wallet_id == wallet_id);
         self.payments = kept;
+        self.amounts.retain(|id| id.wallet_id != wallet_id);
         closing.extend(gone.into_values());
         closing.extend(self.timelocks.remove(wallet_id));
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines)
@@ -327,7 +396,9 @@ impl<H: ServerId> Shown<H> {
             (Some(id), _) => {
                 if self.payments.len() >= MAX_SHOWN && !self.payments.contains_key(&id) {
                     self.payments.clear();
+                    self.amounts.clear();
                 }
+                self.amounts.remove(&id);
                 self.payments.insert(id, handle);
             }
             (None, Some(wallet_id)) => {
@@ -368,9 +439,18 @@ async fn context(state: &AppState) -> Context {
     Context {
         names,
         unit: preferences.unit,
-        masked: preferences.masked,
+        masked: preferences.masked || state.live.amounts_hidden(),
         details: !state.is_locked(),
     }
+}
+
+/// Whether the words of a notice tell an amount: the core writes one
+/// as a figure and its unit.
+fn tells_amount(body: &str) -> bool {
+    [" BTC", " sats"].iter().any(|unit| {
+        body.match_indices(unit)
+            .any(|(at, _)| body[..at].ends_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 /// Posts through the notification plugin. On macOS nothing posted from
@@ -379,6 +459,9 @@ async fn context(state: &AppState) -> Context {
 /// stays in the system's list beside its confirmation there.
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
+    if app.state::<AppState>().live.withholds(&notice.body) {
+        return Ok(());
+    }
     app.notification()
         .builder()
         .title(&notice.title)
@@ -425,7 +508,12 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
             notification.id(server_id);
         }
         if let Ok(handle) = notification.show() {
+            let body = notice.body.clone();
             shown().keep(notice, handle);
+            // Written before the amounts were hidden, shown after.
+            if state.live.withholds(&body) {
+                state.live.withdraw_amounts();
+            }
         }
     });
     Ok(())
@@ -1362,6 +1450,82 @@ mod tests {
             shown.remember(None, Some("w"), Shows(2));
             assert!(shown.payments.len() <= MAX_SHOWN);
             assert!(shown.lines.len() <= MAX_SHOWN);
+        }
+    }
+
+    /// Hiding the amounts takes the notices that tell one off the
+    /// screen, and leaves the rest: a payment said without its amount, a
+    /// line that counts the others, a timelock.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hiding_the_amounts_takes_out_the_notices_that_tell_one() {
+        let mut shown: Shown<Shows> = Shown::default();
+        let payment = |txid: &str| NoticeId {
+            wallet_id: "w".to_owned(),
+            txid: txid.to_owned(),
+        };
+        let mut post = |kind, id: Option<&str>, body: &str, server_id| {
+            let notice = Notice {
+                kind,
+                id: id.map(payment),
+                wallet_id: Some("w".to_owned()),
+                title: "Savings".to_owned(),
+                body: body.to_owned(),
+            };
+            shown.keep(notice, Shows(server_id));
+        };
+        let amount = "Received 0.00\u{202f}150\u{202f}000 BTC \u{b7} pending";
+        post(NoticeKind::Transaction, Some("a"), amount, 1);
+        post(NoticeKind::Dropped, Some("b"), "150 sats", 2);
+        let silent = "New transaction \u{b7} pending";
+        post(NoticeKind::Transaction, Some("c"), silent, 3);
+        // Told, then said again without it.
+        post(NoticeKind::Transaction, Some("d"), amount, 4);
+        post(NoticeKind::Transaction, Some("d"), silent, 4);
+        post(NoticeKind::Transaction, None, "2 more transactions", 5);
+        post(NoticeKind::Timelock, None, "Recovery opens soon", 6);
+        let mut closing: Vec<u32> = shown
+            .take_amounts()
+            .iter()
+            .map(ServerId::server_id)
+            .collect();
+        closing.sort_unstable();
+        assert_eq!(closing, [1, 2]);
+        assert_eq!(shown.server_id(&payment("a")), None);
+        assert_eq!(shown.server_id(&payment("c")), Some(3));
+        assert_eq!(shown.server_id(&payment("d")), Some(4));
+        assert_eq!((shown.lines.len(), shown.timelocks.len()), (1, 1));
+    }
+
+    /// Hidden while it was being written, an amount is not shown; what
+    /// tells none is, and everything is once amounts are back.
+    #[test]
+    fn a_notice_written_before_the_amounts_were_hidden_is_withheld() {
+        let live = LiveAlerts::default();
+        let told = "Received 0.00\u{202f}150\u{202f}000 BTC \u{b7} pending";
+        assert!(!live.withholds(told));
+        live.hide_amounts(true);
+        assert!(live.withholds(told));
+        assert!(!live.withholds("New transaction \u{b7} pending"));
+        live.hide_amounts(false);
+        assert!(!live.withholds(told));
+    }
+
+    /// In the core's words, whose figures hold narrow no-break spaces.
+    #[test]
+    fn an_amount_is_known_by_its_figure_and_its_unit() {
+        for told in [
+            "Received 0.00\u{202f}150\u{202f}000 BTC \u{b7} confirmed",
+            "A pending payment of 150\u{202f}000 sats is no longer coming",
+        ] {
+            assert!(tells_amount(told), "{told}");
+        }
+        for silent in [
+            "Recovery opens in about 7 days",
+            "New transaction \u{b7} pending",
+            "Received \u{2022}\u{2022}\u{2022}\u{2022}\u{2022} BTC",
+        ] {
+            assert!(!tells_amount(silent), "{silent}");
         }
     }
 

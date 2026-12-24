@@ -199,4 +199,24 @@ describe("UtxoTable", () => {
       useUi.setState({ masked: false });
     }
   });
+
+  /** The core lists the biggest coin first. */
+  it("lists the latest coin first while amounts are hidden", async () => {
+    const user = userEvent.setup();
+    const order = () =>
+      screen
+        .getAllByRole("button", { name: "Copy outpoint" })
+        .map((b) => b.getAttribute("title")?.split(":")[1]);
+    const coins = [utxo(3, 700), utxo(2, 6), utxo(1, 6), utxo(0, 700)];
+    useUi.setState({ masked: true });
+    try {
+      renderTable(coins);
+      expect(order()).toEqual(["1", "2", "0", "3"]);
+      // Age keeps it between coins of one block, both ways.
+      await user.click(screen.getByRole("button", { name: /Age/ }));
+      expect(order()).toEqual(["0", "3", "1", "2"]);
+    } finally {
+      useUi.setState({ masked: false });
+    }
+  });
 });

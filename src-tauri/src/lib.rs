@@ -862,6 +862,11 @@ async fn set_preferences(
     change: PreferencesChange,
 ) -> CommandResult<Preferences> {
     state.unlocked()?;
+    // Before the write, which the vault may refuse: the window hides the
+    // amounts all the same, and so do the notifications.
+    if let Some(masked) = change.masked {
+        state.live.hide_amounts(masked);
+    }
     let stored = state.manager.set_preferences(change).await?;
     if change.notify_new_tx.is_some() {
         live::apply(&app).await;
