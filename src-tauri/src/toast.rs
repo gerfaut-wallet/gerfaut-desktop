@@ -94,21 +94,20 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let app_id = app_id(&exe_dir, &app.config().identifier).to_owned();
-    let (title, body) = (notice.title.clone(), notice.body.clone());
+    let notice = notice.clone();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Nothing here can take a toast back: asked before it shows.
-        if app.state::<crate::AppState>().live.withholds(&body) {
+        let (title, body) = (&notice.title, &notice.body);
+        if app.state::<crate::AppState>().live.withholds(body) {
             return;
         }
-        if let Err(error) = show(&app_id, &title, &body, tag.as_deref()) {
+        let posted = show(&app_id, title, body, tag.as_deref()).or_else(|error| {
             eprintln!("gerfaut: the toast was refused ({error}), posting it through the plugin");
-            let _ = app
-                .notification()
-                .builder()
-                .title(&title)
-                .body(&body)
-                .show();
+            app.notification().builder().title(title).body(body).show()
+        });
+        if posted.is_ok() {
+            crate::live::opening_posted(&app, &notice);
         }
     });
     Ok(())

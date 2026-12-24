@@ -467,7 +467,26 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         .title(&notice.title)
         .body(&notice.body)
         .show()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    opening_posted(app, notice);
+    Ok(())
+}
+
+/// Tells the core that a notice about a path that opened is posted: until
+/// then the opening is not on its record, and it is said again. Nothing
+/// to tell for any other notice.
+pub(crate) fn opening_posted(app: &tauri::AppHandle, notice: &Notice) {
+    let (Some(wallet_id), false) = (notice.wallet_id.clone(), notice.opened.is_empty()) else {
+        return;
+    };
+    let app = app.clone();
+    let opened = notice.opened.clone();
+    tauri::async_runtime::spawn(async move {
+        let manager = &app.state::<AppState>().manager;
+        if let Err(error) = manager.timelock_posted(&wallet_id, &opened).await {
+            eprintln!("gerfaut: a path that opened was said and could not be recorded: {error}");
+        }
+    });
 }
 
 /// Posts a toast with a tag of its payment, or of its wallet's
@@ -484,7 +503,8 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
 /// server gave that one, and the server replaces it in place; so does
 /// the next notice about the timelocks of a wallet. The server
 /// is waited for on a thread of its own, never by the caller, and a
-/// notice it refuses is dropped, as the plugin does.
+/// notice it refuses is dropped, as the plugin does, except that a path
+/// opened, which the core then says again.
 #[cfg(target_os = "linux")]
 pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     let app = app.clone();
@@ -508,6 +528,7 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
             notification.id(server_id);
         }
         if let Ok(handle) = notification.show() {
+            opening_posted(&app, &notice);
             let body = notice.body.clone();
             shown().keep(notice, handle);
             // Written before the amounts were hidden, shown after.
