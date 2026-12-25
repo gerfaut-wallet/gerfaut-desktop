@@ -3,7 +3,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { TorActivity, TorStatus } from "../../lib/ipc";
+import type { TorActivity, TorMode, TorStatus } from "../../lib/ipc";
 import { TorSection } from "./TorSection";
 
 const STATUS: TorStatus = {
@@ -179,6 +179,61 @@ describe("the SOCKS address", () => {
       { mode: "auto", socks_proxy: "127.0.0.1:9150" },
       { mode: "system", socks_proxy: "127.0.0.1:9150" },
     ]);
+  });
+});
+
+describe("a SOCKS address the core refuses", () => {
+  const REFUSED = "This is an onion address, not the address of a Tor proxy.";
+
+  function mountRefusing(error: unknown, mode: TorMode = "auto") {
+    mockIPC((cmd) => {
+      if (cmd === "tor_status") return STATUS;
+      if (cmd === "set_tor_settings") return Promise.reject(error);
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TorSection tor={{ mode, socks_proxy: null }} />
+      </QueryClientProvider>,
+    );
+    return userEvent.setup();
+  }
+
+  it("says why under the field and tied to it, until the address changes", async () => {
+    const user = mountRefusing({ kind: "invalid_input", message: REFUSED });
+    const field = screen.getByLabelText("SOCKS address");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    await user.type(field, "abcdef.onion");
+    await user.tab();
+
+    const said = await screen.findByText(REFUSED);
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(new RegExp(REFUSED));
+    expect(said).toHaveClass("text-alert");
+    expect(field.nextElementSibling).toBe(said);
+
+    await user.type(field, "x");
+    expect(screen.queryByText(REFUSED)).not.toBeInTheDocument();
+    expect(field).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("says it at the foot of the card when no field shows it", async () => {
+    // Back to the built-in Tor, which has no address to type.
+    const user = mountRefusing({ kind: "invalid_input", message: REFUSED }, "embedded");
+    await waitFor(() => expect(radio("System Tor")).toBeEnabled());
+    await user.click(radio("System Tor"));
+    expect(await screen.findByText(REFUSED)).toBeInTheDocument();
+    expect(screen.queryByLabelText("SOCKS address")).not.toBeInTheDocument();
+  });
+
+  it("leaves a mode the vault would not store at the foot of the card", async () => {
+    const user = mountRefusing({ kind: "vault", message: "the disk is full" });
+    await waitFor(() => expect(radio("System Tor")).toBeEnabled());
+    await user.click(radio("System Tor"));
+    const said = await screen.findByText("The disk is full.");
+    expect(said).not.toHaveClass("text-alert");
+    expect(screen.getByLabelText("SOCKS address")).not.toHaveAttribute("aria-invalid");
   });
 });
 

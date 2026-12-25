@@ -535,9 +535,15 @@ export function BackupRestoreModal({
   const [applySettings, setApplySettings] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
+  // Counts the backups read and the closings: a preview, or a restore,
+  // answers for the one it was asked about. Another file read meanwhile
+  // would be restored under the first one's list, and an answer that
+  // lands once the modal is closed would come back with the next opening.
+  const turn = useRef(0);
   // Same reason as the export modal: this one stays mounted too.
   useEffect(() => {
     if (!isOpen) {
+      turn.current += 1;
       setSource(null);
       setFrom(null);
       setPassword("");
@@ -566,16 +572,23 @@ export function BackupRestoreModal({
     onClose();
   };
 
+  const landed = (data: string, origin: BackupSource) => {
+    turn.current += 1;
+    setSource(data);
+    setFrom(origin);
+    setProblem(null);
+  };
+
   // The file dialog opens on the Rust side, which reads what was picked
   // and hands back its name and contents: no path crosses the bridge.
   const openFile = async () => {
+    const asked = turn.current;
     try {
       const picked = await ipc.pickBackupFile();
-      if (picked === null) return;
-      setSource(picked.data);
-      setFrom({ kind: "file", name: picked.name });
-      setProblem(null);
+      if (picked === null || asked !== turn.current) return;
+      landed(picked.data, { kind: "file", name: picked.name });
     } catch (error) {
+      if (asked !== turn.current) return;
       // Too large, gone, unreadable, or no file at all, a pipe or a
       // device: each in the words it was refused with, rather than a
       // button that does nothing.
@@ -621,20 +634,25 @@ export function BackupRestoreModal({
 
   const openBackup = async () => {
     if (source === null) return;
+    const asked = turn.current;
     try {
       const found = await previewBackup.mutateAsync({ source, password });
+      if (asked !== turn.current) return;
+      // A file still being picked comes too late: the list is up.
+      turn.current += 1;
       setPreview(found);
       setChosen(
         new Set(found.wallets.filter((w) => !outOfReach(w)).map((w) => w.index)),
       );
       setProblem(null);
     } catch (error) {
-      setProblem(message(error));
+      if (asked === turn.current) setProblem(message(error));
     }
   };
 
   const restore = async () => {
     if (source === null) return;
+    const asked = turn.current;
     try {
       const { report, network, elsewhere } = await importBackup.mutateAsync({
         source,
@@ -647,9 +665,11 @@ export function BackupRestoreModal({
       showToast(restoredWords(report, elsewhere, leftOut(preview, report)));
       // The restored wallets get their first sync wherever they are.
       syncAll(elsewhere ? report.added[0].network : network);
-      close();
+      if (asked === turn.current) close();
     } catch (error) {
-      setProblem(restoreMessage(error));
+      if (asked === turn.current) setProblem(restoreMessage(error));
+      // Closed meanwhile: said where the success would have been.
+      else showToast("The backup was not restored");
     }
   };
 
@@ -667,10 +687,18 @@ export function BackupRestoreModal({
       {preview === null ? (
         <div className="flex flex-col gap-4">
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => void openFile()}>
+            <Button
+              variant="secondary"
+              disabled={previewBackup.isPending}
+              onClick={() => void openFile()}
+            >
               Open a file…
             </Button>
-            <Button variant="secondary" onClick={() => setScanOpen(true)}>
+            <Button
+              variant="secondary"
+              disabled={previewBackup.isPending}
+              onClick={() => setScanOpen(true)}
+            >
               Scan a QR code
             </Button>
           </div>
@@ -727,11 +755,7 @@ export function BackupRestoreModal({
             privateKey={PRIVATE_KEY_NOT_A_BACKUP}
             open={scanOpen}
             onClose={() => setScanOpen(false)}
-            onScan={(text) => {
-              setSource(text);
-              setFrom({ kind: "qr" });
-              setProblem(null);
-            }}
+            onScan={(text) => landed(text, { kind: "qr" })}
           />
         </div>
       ) : (

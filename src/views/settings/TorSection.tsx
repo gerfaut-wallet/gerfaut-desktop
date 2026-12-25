@@ -6,7 +6,7 @@ import { Notice } from "../../components/Notice";
 import { OnionIcon } from "../../components/icons/OnionIcon";
 import { CardFoot } from "../../components/Strip";
 import type { TorMode, TorRoute, TorSettings, TorStatus } from "../../lib/ipc";
-import { ipc, plainMessage } from "../../lib/ipc";
+import { ipc, isKind, plainMessage } from "../../lib/ipc";
 import { torLine } from "../../lib/torLine";
 import { keys, useTorActivity } from "../../state/queries";
 import { FieldLabel, SectionCard, Segmented } from "./primitives";
@@ -69,6 +69,9 @@ export function TorSection({ tor }: { tor: TorSettings }) {
   const client = useQueryClient();
   const [proxy, setProxy] = useState(tor.socks_proxy ?? "");
   const [problem, setProblem] = useState<string | null>(null);
+  // Why the address was not saved, said under its field: at the foot of
+  // the card, someone who pasted one and moved on took it for stored.
+  const [proxyProblem, setProxyProblem] = useState<string | null>(null);
   const [route, setRoute] = useState<TorRoute | null>(null);
   // The mode chosen shows at once. The vault answers once the live
   // watch has taken the new route, a second or more when it talks to a
@@ -132,6 +135,7 @@ export function TorSection({ tor }: { tor: TorSettings }) {
   const apply = (next: Partial<TorSettings>) => {
     setRoute(null);
     setProblem(null);
+    setProxyProblem(null);
     // The test's outcome goes with its lines: a refused save says its
     // own failure, and the transport's is said again above it.
     connect.reset();
@@ -145,7 +149,13 @@ export function TorSection({ tor }: { tor: TorSettings }) {
       {
         onError: (error) => {
           setMode(tor.mode);
-          setProblem(sentence(plainMessage(error)));
+          // The address is all the core refuses in these settings, and a
+          // mode carries it along. The built-in Tor shows no field to
+          // say it under.
+          const ofTheField =
+            tor.mode !== "embedded" &&
+            (next.mode === undefined || isKind(error, "invalid_input"));
+          (ofTheField ? setProxyProblem : setProblem)(sentence(plainMessage(error)));
         },
       },
     );
@@ -186,7 +196,14 @@ export function TorSection({ tor }: { tor: TorSettings }) {
                 autoComplete="off"
                 value={proxy}
                 placeholder={status.data?.socks_proxy ?? "127.0.0.1:9050"}
-                onChange={(event) => setProxy(event.target.value)}
+                aria-invalid={proxyProblem !== null || undefined}
+                aria-describedby={
+                  proxyProblem ? "tor-proxy-problem tor-proxy-hint" : "tor-proxy-hint"
+                }
+                onChange={(event) => {
+                  setProxy(event.target.value);
+                  setProxyProblem(null);
+                }}
                 onBlur={() => {
                   const next = proxy.trim();
                   if (next === (tor.socks_proxy ?? "")) return;
@@ -194,7 +211,18 @@ export function TorSection({ tor }: { tor: TorSettings }) {
                 }}
                 className="field-focus h-11 w-full max-w-xs rounded-sm border border-transparent bg-sunken px-3 font-data text-[13px] text-text"
               />
-              <p className="mt-1.5 font-ui text-xs text-muted">
+              {/* Red, where a refused field is not: the person takes Tor
+                  for set up the way they typed it, and it is not. */}
+              {proxyProblem && (
+                <p
+                  id="tor-proxy-problem"
+                  role="alert"
+                  className="mt-1.5 max-w-[65ch] animate-swap font-ui text-xs text-alert"
+                >
+                  {proxyProblem}
+                </p>
+              )}
+              <p id="tor-proxy-hint" className="mt-1.5 font-ui text-xs text-muted">
                 The Tor Browser listens on 9150.
               </p>
             </div>

@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BroadcastView, MAX_TRANSACTION_FILE_BYTES } from "./BroadcastView";
 import type { BroadcastStatus, Network, RecentBroadcast, TxPreview, TxWarning } from "../lib/ipc";
 import { excursionSince } from "../lib/excursion";
+import { ShellNotices } from "../components/ShellNotices";
+import { useBroadcastPage } from "../state/broadcastPage";
+import { useLock } from "../state/lock";
 import { useUi } from "../state/store";
 import { formatFiat } from "../lib/format";
 import { fresh } from "../test/fixtures";
@@ -18,6 +21,9 @@ vi.mock("../components/ScanQrModal", () => ({
   ScanQrModal: ({ open, caption }: { open: boolean; caption?: string }) =>
     open ? <p>{caption}</p> : null,
 }));
+
+// A send left in flight outlives its page, and its test.
+afterEach(() => useBroadcastPage.setState(useBroadcastPage.getInitialState()));
 
 const TXID = "ab".repeat(32);
 const PREV = "cd".repeat(32);
@@ -1124,6 +1130,166 @@ describe("BroadcastView, an answer that comes late", () => {
     await settle();
     expect(screen.getByLabelText("Signed transaction")).toHaveValue("");
     expect(asked).toBe(false);
+  });
+});
+
+/** The shell around the page: what it says over any page, and the page
+    the test opens and leaves. */
+describe("BroadcastView, left while a send is in flight", () => {
+  beforeEach(() => {
+    useUi.setState({ masked: false, toast: null, view: "broadcast" });
+    kept = [];
+  });
+
+  type Send = Promise<typeof REPORT>;
+
+  function mountShell(send: Send | (() => Send), read = () => PREVIEW) {
+    mockIPC((cmd) => {
+      if (cmd === "preview_transaction") return read();
+      if (cmd === "broadcast_transaction") return typeof send === "function" ? send() : send;
+      if (cmd === "recent_broadcasts") return [];
+      if (cmd === "transaction_status") return status();
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const shell = (network: Network, open: boolean) => (
+      <QueryClientProvider client={client}>
+        <ShellNotices activeNetwork={network} />
+        {open && <BroadcastView network={network} />}
+      </QueryClientProvider>
+    );
+    const { rerender } = render(shell("signet", true));
+    return {
+      user: userEvent.setup(),
+      leave: (on: Network = "signet") => rerender(shell(on, false)),
+      open: (on: Network = "signet") => rerender(shell(on, true)),
+    };
+  }
+
+  const REFUSAL = { kind: "broadcast", message: "min relay fee not met: 210 sats" };
+
+  it("shows it still under way when the page is found again, then sent", async () => {
+    const send = held<typeof REPORT>();
+    const { user, leave, open } = mountShell(send.promise);
+    await sendHeld(user);
+    leave();
+    open();
+    expect(screen.getByRole("button", { name: "Broadcasting…" })).toBeInTheDocument();
+    leave();
+    send.settle(REPORT);
+    await settle();
+    expect(useUi.getState().toast).toBe("Transaction broadcast");
+    open();
+    expect(await screen.findByText(/Sent · mempool\.space/)).toBeInTheDocument();
+    // Seen: the next visit starts from the field.
+    leave();
+    open();
+    expect(screen.getByLabelText("Signed transaction")).toHaveValue("");
+  });
+
+  it("says a failure over the page in view, and leads back to it", async () => {
+    const send = held<typeof REPORT>();
+    const { user, leave, open } = mountShell(send.promise);
+    await sendHeld(user);
+    leave();
+    send.refuse(REFUSAL);
+    const note = await screen.findByRole("alert");
+    expect(note).toHaveTextContent("The network refused this transaction.");
+    expect(note).toHaveTextContent("min relay fee not met: 210 sats");
+    act(() => useUi.setState({ masked: true }));
+    expect(note).not.toHaveTextContent("210");
+    act(() => useUi.setState({ masked: false, view: "home" }));
+
+    await user.click(within(note).getByRole("button", { name: "Open Broadcast" }));
+    expect(useUi.getState().view).toBe("broadcast");
+    open();
+    // Said once, on the page, with the transaction ready to go again.
+    expect(screen.getAllByText("The network refused this transaction.")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Broadcast" })).toBeEnabled();
+  });
+
+  it("says a failure again once the lock took the page away", async () => {
+    const send = held<typeof REPORT>();
+    const { user, leave } = mountShell(send.promise);
+    await sendHeld(user);
+    send.refuse(REFUSAL);
+    await screen.findByText("The network refused this transaction.");
+    act(() => useLock.setState({ locked: true }));
+    leave();
+    act(() => useLock.setState({ locked: false }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The network refused this transaction.");
+    expect(screen.getByRole("button", { name: "Open Broadcast" })).toBeEnabled();
+  });
+
+  it("says every failure, not the last one alone", async () => {
+    const sends = [held<typeof REPORT>(), held<typeof REPORT>()];
+    const shown = [PREVIEW, { ...PREVIEW, txid: "ef".repeat(32) }];
+    const waiting = [...sends];
+    const { user, leave } = mountShell(
+      () => waiting.shift()!.promise,
+      () => shown.shift()!,
+    );
+    await sendHeld(user);
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    await sendHeld(user);
+    leave();
+    sends[0].refuse({ kind: "broadcast_unanswered", message: "no answer" });
+    sends[1].refuse(REFUSAL);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const [first, second] = screen.getAllByRole("alert");
+    expect(first).toHaveTextContent("This transaction may have been sent.");
+    expect(second).toHaveTextContent("The network refused this transaction.");
+    await user.click(within(second).getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("may have been sent");
+  });
+
+  it("stops saying a transaction failed once it went through", async () => {
+    const first = held<typeof REPORT>();
+    const second = held<typeof REPORT>();
+    const sends = [first.promise, second.promise, held<typeof REPORT>().promise];
+    const { user } = mountShell(() => sends.shift()!);
+    const again = async () => {
+      await user.click(screen.getByRole("button", { name: "Start over" }));
+      await sendHeld(user);
+    };
+    await sendHeld(user);
+    await again();
+    first.refuse(REFUSAL);
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused");
+    second.settle(REPORT);
+    await settle();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not say a transaction failed after it went through", async () => {
+    const first = held<typeof REPORT>();
+    const second = held<typeof REPORT>();
+    const sends = [first.promise, second.promise];
+    const { user } = mountShell(() => sends.shift()!);
+    await sendHeld(user);
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    await sendHeld(user);
+    second.settle(REPORT);
+    await settle();
+    first.refuse(REFUSAL);
+    await settle();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a failure on another network too, with nothing to open there", async () => {
+    const send = held<typeof REPORT>();
+    const { user, leave, open } = mountShell(send.promise);
+    await sendHeld(user);
+    leave("testnet4");
+    open("testnet4");
+    expect(screen.getByLabelText("Signed transaction")).toHaveValue("");
+    send.refuse({ kind: "broadcast_unanswered", message: "no answer" });
+    const note = await screen.findByRole("alert");
+    expect(note).toHaveTextContent("This transaction may have been sent.");
+    expect(within(note).queryByRole("button", { name: "Open Broadcast" })).not.toBeInTheDocument();
+    await user.click(within(note).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

@@ -540,6 +540,130 @@ describe("restoring a backup", () => {
     expect(screen.getByLabelText("Password")).toBeEnabled();
   });
 
+  it("takes no other backup while one is being opened", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "pick_backup_file") return PICKED;
+      if (cmd === "preview_backup") return new Promise(() => {});
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /open a file/i })).toBeDisabled());
+    expect(screen.getByRole("button", { name: /scan a qr code/i })).toBeDisabled();
+  });
+
+  it("never shows one backup's list over another picked meanwhile", async () => {
+    // The file dialog was open already when the first one was opened.
+    let pick: (file: typeof PICKED) => void = () => {};
+    let list: (found: BackupPreview) => void = () => {};
+    let picks = 0;
+    mockIPC((cmd) => {
+      if (cmd === "pick_backup_file") {
+        picks += 1;
+        return picks === 1 ? PICKED : new Promise((resolve) => (pick = resolve));
+      }
+      if (cmd === "preview_backup") return new Promise((resolve) => (list = resolve));
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    await act(async () => pick({ name: "other.gerfaut", data: "b3RoZXI=" }));
+    expect(screen.getByText("other.gerfaut")).toBeInTheDocument();
+    await act(async () => list(PREVIEW));
+    // The second one is still to be opened, under its own list.
+    expect(await screen.findByRole("button", { name: /open backup/i })).toBeEnabled();
+    expect(screen.queryByText("Cold storage")).not.toBeInTheDocument();
+  });
+
+  it("restores the backup whose list is up, not one picked late", async () => {
+    let pick: (file: typeof PICKED) => void = () => {};
+    let picks = 0;
+    let restored: unknown;
+    mockIPC((cmd, args) => {
+      if (cmd === "pick_backup_file") {
+        picks += 1;
+        return picks === 1 ? PICKED : new Promise((resolve) => (pick = resolve));
+      }
+      if (cmd === "preview_backup") return PREVIEW;
+      if (cmd === "import_backup") {
+        restored = (args as { source: string }).source;
+        return new Promise(() => {});
+      }
+      return undefined;
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText("Cold storage");
+    await act(async () => pick({ name: "other.gerfaut", data: "b3RoZXI=" }));
+    await user.click(screen.getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(restored).toBe(PICKED.data));
+  });
+
+  it("says a restore failed once the window was closed", async () => {
+    let refuse: (error: unknown) => void = () => {};
+    mockIPC((cmd) => {
+      if (cmd === "pick_backup_file") return PICKED;
+      if (cmd === "preview_backup") return PREVIEW;
+      if (cmd === "import_backup") return new Promise((_, reject) => (refuse = reject));
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const modal = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <BackupRestoreModal open={open} onClose={() => {}} activeNetwork="signet" />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(modal(true));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText("Cold storage");
+    await user.click(screen.getByRole("button", { name: /^restore/i }));
+    rerender(modal(false));
+    await act(async () => refuse({ kind: "vault", message: "disk full" }));
+    expect(useUi.getState().toast).toBe("The backup was not restored");
+  });
+
+  it("forgets a backup opened once the window was closed", async () => {
+    let list: (found: BackupPreview) => void = () => {};
+    mockIPC((cmd) => {
+      if (cmd === "pick_backup_file") return PICKED;
+      if (cmd === "preview_backup") return new Promise((resolve) => (list = resolve));
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const modal = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <BackupRestoreModal open={open} onClose={() => {}} activeNetwork="signet" />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(modal(true));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    rerender(modal(false));
+    await act(async () => list(PREVIEW));
+    rerender(modal(true));
+    expect(screen.queryByText("Cold storage")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /open a file/i })).toBeInTheDocument();
+  });
+
   it("says a file that is not a backup is not one", async () => {
     // A picture, a vault, a QR code of something else: the password is
     // not in question, and saying it is would send someone retyping a

@@ -20,11 +20,11 @@ import {
   Wallet as WalletIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { clsx } from "clsx";
 import { AddressChip } from "../components/AddressChip";
-import { UnitAmount, useAmountText } from "../components/Amount";
+import { MaskedWords, UnitAmount, useAmountText } from "../components/Amount";
 import { Button } from "../components/Button";
 import { OpenFailure, useExplorer } from "../components/ExternalLink";
 import { InputError } from "../components/InputError";
@@ -58,7 +58,6 @@ import { TRANSACTION_FILE_ACCEPT, TRANSACTION_FILE_HINT } from "../lib/importFil
 import { explorerTxUrl } from "../lib/explorer";
 import {
   MASKED,
-  MASKED_SPOKEN,
   NETWORK_LABEL,
   formatAmount,
   formatLocktime,
@@ -76,14 +75,18 @@ import {
   useTransactionStatus,
 } from "../state/queries";
 import { useUi } from "../state/store";
-import {
-  FIRST_FLOW,
-  settledCheck,
-  shownCheck,
-  statusCheck,
-  stepBroadcast,
-} from "../state/broadcast";
+import { settledCheck, shownCheck, statusCheck } from "../state/broadcast";
 import type { SettledCheck, StatusCheck } from "../state/broadcast";
+import {
+  lastTicket,
+  sendFailed,
+  sendLanded,
+  stepPage as dispatch,
+  takeTicket as take,
+  useBroadcastPage,
+  viewBroadcast,
+} from "../state/broadcastPage";
+import { sendFailureWords } from "../lib/sendFailure";
 import { sentence } from "../lib/sentence";
 
 /** PSBT file magic, BIP-174: a binary file that starts with it is
@@ -122,31 +125,6 @@ export async function fileToInput(file: File): Promise<string> {
 export const UNREADABLE_TRANSACTION =
   "This is not a transaction Gerfaut can read. Paste a signed transaction in hex, or a PSBT.";
 
-/** How a send that failed is named: refused, maybe gone, or not sent.
-    Only a failure known to come before any server had the transaction
-    says it was not sent; one nobody can place counts as maybe gone, the
-    reading that never leads to paying twice. */
-function sendFailureWords(error: unknown): { headline: string; advice?: string } {
-  if (isKind(error, "broadcast")) return { headline: "The network refused this transaction." };
-  const unsent = (
-    [
-      "broadcast_unsent",
-      "backend_unavailable",
-      "tor",
-      "invalid_input",
-      "private_material",
-      "network_mismatch",
-      "locked",
-    ] as const
-  ).some((kind) => isKind(error, kind));
-  if (unsent) return { headline: "This transaction was not sent." };
-  return {
-    headline: "This transaction may have been sent.",
-    advice:
-      "No server confirmed that it took it. Sync before you pay again. Broadcasting this same transaction again is safe.",
-  };
-}
-
 /** A refusal to read the input, said under the field. */
 interface InputRefusal {
   headline: string;
@@ -163,23 +141,16 @@ export function BroadcastView({ network }: { network: Network }) {
   const broadcast = useBroadcastTransaction();
   const recent = useRecentBroadcasts(network);
   const forget = useForgetBroadcast(network);
-  const [flow, dispatch] = useReducer(stepBroadcast, FIRST_FLOW);
-  /** The last ticket handed out: every step that starts a request or
-      drops one takes the next, so an answer can tell it is stale. */
-  const tickets = useRef(0);
-  const take = () => (tickets.current += 1);
+  const flow = useBroadcastPage((page) => page.flow);
   const [raw, setRaw] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Another workspace network means another chain: start over. A send
-  // still in flight goes on, but its answer no longer lands here.
-  useEffect(() => {
-    setRaw("");
-    dispatch({ type: "reset", ticket: take() });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `take` only bumps a ref: a new network, and nothing else, starts over
-  }, [network]);
+  // Before the paint: a send held from an earlier visit is the page from
+  // its first frame, and one of another network never shows.
+  useLayoutEffect(() => viewBroadcast(network), [network]);
+  useEffect(() => setRaw(""), [network]);
 
   const decode = (input: string) => {
     const ticket = take();
@@ -201,9 +172,9 @@ export function BroadcastView({ network }: { network: Network }) {
     }
     // Start over or another network while the file is read leaves it
     // unread: the page it was opened for is gone.
-    const opened = tickets.current;
+    const opened = lastTicket();
     const input = await fileToInput(file);
-    if (tickets.current !== opened) return;
+    if (lastTicket() !== opened) return;
     setRaw(input);
     decode(input);
   };
@@ -211,24 +182,27 @@ export function BroadcastView({ network }: { network: Network }) {
   const send = () => {
     // A ticket taken since this render (a second click on the same
     // render, among others) means the page has moved on: nothing goes.
-    if (flow.phase !== "ready" || flow.ticket !== tickets.current || !flow.preview.hex) return;
-    const hex = flow.preview.hex;
+    if (flow.phase !== "ready" || flow.ticket !== lastTicket() || !flow.preview.hex) return;
+    const { hex, txid } = flow.preview;
     setConfirmOpen(false);
     const ticket = take();
     dispatch({ type: "send", ticket });
-    // The refusal is rendered below the preview, in the node's words.
+    // The refusal is rendered below the preview, in the node's words, or
+    // over the page in view once this one is gone.
     broadcast.mutateAsync({ network, hex }).then(
       (report) => {
         // The transaction went out wherever the page is by now: said
         // even when the ticket keeps the card off a page that moved on.
         showToast("Transaction broadcast");
-        dispatch({
-          type: "sent",
-          ticket,
-          entry: { txid: report.txid, network, hex, backend: report.backend, at: report.at },
+        sendLanded(ticket, {
+          txid: report.txid,
+          network,
+          hex,
+          backend: report.backend,
+          at: report.at,
         });
       },
-      (error: unknown) => dispatch({ type: "sendFailed", ticket, error }),
+      (error: unknown) => sendFailed(ticket, { network, txid }, error),
     );
   };
 
@@ -484,6 +458,7 @@ const WARNING_ICON: Record<TxWarningKind, LucideIcon> = {
   input_mismatch: EqualNot,
   fee_unknown: CircleHelp,
   dust_output: Coins,
+  burned_output: Flame,
   spends_watched: WalletIcon,
   uncommitted_outputs: Unlink,
 };
@@ -569,18 +544,6 @@ function previewOutputBranches(outputs: TxOutputPreview[]): TxBranch[] {
       amount: output.value_sats,
       isMine: output.wallet !== null,
     }),
-  );
-}
-
-/** A sentence that may hold a hidden amount, said in words to a screen
-    reader, which would spell the dots. */
-function MaskedWords({ text }: { text: string }) {
-  if (!text.includes(MASKED)) return text;
-  return (
-    <>
-      <span aria-hidden>{text}</span>
-      <span className="sr-only">{text.replaceAll(MASKED, MASKED_SPOKEN)}</span>
-    </>
   );
 }
 

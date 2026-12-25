@@ -2,6 +2,7 @@ import { clsx } from "clsx";
 import { useState } from "react";
 import {
   MASKED,
+  MASKED_SPOKEN,
   formatAmount,
   formatAmountSigned,
   formatBtc,
@@ -19,6 +20,18 @@ export function useAmountText(sats: number | null): string {
   const { masked, unit } = useUi();
   if (sats === null) return "n/a";
   return masked ? MASKED : formatAmount(sats, unit);
+}
+
+/** A sentence that may hold a hidden amount, said in words to a screen
+    reader, which would spell the dots. */
+export function MaskedWords({ text }: { text: string }) {
+  if (!text.includes(MASKED)) return text;
+  return (
+    <>
+      <span aria-hidden>{text}</span>
+      <span className="sr-only">{text.replaceAll(MASKED, MASKED_SPOKEN)}</span>
+    </>
+  );
 }
 
 /** Fiat value of an amount, when the display is enabled and the core
