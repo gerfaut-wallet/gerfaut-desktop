@@ -301,7 +301,7 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                       it was paid, in which case another wallet likely
                       showed it: "may". The choice is the user's, so
                       amber, and no block. */}
-                  {neverSynced && !oneAddress ? (
+                  {neverSynced && !singleAddress ? (
                     <Notice tone="info">
                       This wallet has not synced yet, so this address may already have been
                       used. Sync before you share it.

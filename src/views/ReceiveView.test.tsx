@@ -7,7 +7,7 @@ import { ReceiveView } from "./ReceiveView";
 
 const STAMP: SyncStamp = { at: 1_755_000_000, tip_height: 100, backend: "mempool.space" };
 
-function mount(last_sync: SyncStamp | null, kind = "descriptors") {
+function mount(last_sync: SyncStamp | null, kind = "descriptors", addresses = 2) {
   mockIPC((cmd) => {
     if (cmd === "wallet_snapshot")
       return { meta: { id: "w-1", network: "signet", kind: { type: kind }, gap_limit: 20, last_sync } };
@@ -15,7 +15,7 @@ function mount(last_sync: SyncStamp | null, kind = "descriptors") {
       return [
         { index: 0, address: "tb1qfirstaddress", derivation: "m/0/0", revealed: false },
         { index: 1, address: "tb1qsecondaddress", derivation: "m/0/1", revealed: false },
-      ];
+      ].slice(0, addresses);
     if (cmd === "address_list") return new Promise(() => {});
     return undefined;
   });
@@ -35,6 +35,12 @@ describe("the address on offer", () => {
     expect(await screen.findByText(NOT_SYNCED)).toBeInTheDocument();
     expect(screen.getByText("Address · index 0")).toBeInTheDocument();
     expect(screen.queryByText(/Next unused address/)).not.toBeInTheDocument();
+  });
+
+  it("is not called unused either when the descriptor has only that one", async () => {
+    mount(null, "descriptors", 1);
+    expect(await screen.findByText(NOT_SYNCED)).toBeInTheDocument();
+    expect(screen.getByText("Address · index 0")).toBeInTheDocument();
   });
 
   it("is the next unused one once a sync has read it", async () => {
