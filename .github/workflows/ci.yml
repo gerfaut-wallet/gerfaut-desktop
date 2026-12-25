@@ -118,6 +118,11 @@ jobs:
     timeout-minutes: 60
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    env:
+      # No debug information: nothing here reads it, a panic names its
+      # file and line without it, and it weighs on the cache that every
+      # run of this job downloads and unpacks.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
