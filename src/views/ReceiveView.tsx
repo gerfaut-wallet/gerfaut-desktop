@@ -195,6 +195,9 @@ export function ReceiveView({ walletId }: { walletId: string }) {
   // to give, always the one shown before: nothing to warn about.
   const oneAddress = singleAddress || (settled && entries.length === 1);
   const shownBefore = !oneAddress && visit.onScreen === onScreen && visit.shownBefore;
+  // Nothing was read from the chain yet: an address the wallet has only
+  // derived is not one it knows to be unused.
+  const neverSynced = snapshot.data !== undefined && snapshot.data.meta.last_sync === null;
   const gapLimit = snapshot.data?.meta.gap_limit ?? 20;
   const gap = entry ? unusedBefore(entries, position) : 0;
   // The address and the audit list each fade in where their loading
@@ -271,7 +274,9 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                     <p className="mb-1.5 font-ui text-xs font-medium uppercase tracking-[0.04em] text-muted">
                       {singleAddress
                         ? "Watched address"
-                        : position === 0
+                        : neverSynced
+                          ? `Address · index ${entry.index}`
+                          : position === 0
                           ? `Next unused address · index ${entry.index}`
                           : `Unused address · index ${entry.index}`}
                     </p>
@@ -296,7 +301,12 @@ export function ReceiveView({ walletId }: { walletId: string }) {
                       it was paid, in which case another wallet likely
                       showed it: "may". The choice is the user's, so
                       amber, and no block. */}
-                  {shownBefore && (
+                  {neverSynced && !oneAddress ? (
+                    <Notice tone="info">
+                      This wallet has not synced yet, so this address may already have been
+                      used. Sync before you share it.
+                    </Notice>
+                  ) : shownBefore && (
                     <Notice tone="info">
                       This address may have been shown before. Make sure it was not already
                       used or given to someone.
