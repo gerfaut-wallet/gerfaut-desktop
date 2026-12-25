@@ -870,6 +870,50 @@ describe("restoring a backup", () => {
     );
   });
 
+  it("says which wallet comes back with alerts of its own, settings or not", async () => {
+    mockIPC((cmd) => {
+      switch (cmd) {
+        case "pick_backup_file":
+          return PICKED;
+        case "preview_backup":
+          return {
+            ...PREVIEW,
+            has_settings: false,
+            wallets: [
+              { ...PREVIEW.wallets[0], timelock_alerts: { enabled: false } },
+              {
+                ...PREVIEW.wallets[0],
+                index: 1,
+                name: "Inheritance",
+                timelock_alerts: {
+                  enabled: true,
+                  threshold: { unit: "days", value: 60 },
+                  paths: "recovery",
+                },
+              },
+              { ...PREVIEW.wallets[0], index: 2, name: "Daily", timelock_alerts: null },
+            ],
+          };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    renderModal(<BackupRestoreModal open onClose={() => {}} activeNetwork="signet" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+
+    const row = (name: string) => screen.getByText(name).closest("li")!;
+    await screen.findByText("Cold storage");
+    expect(row("Cold storage")).toHaveTextContent("Comes back with its timelock alerts off.");
+    expect(row("Inheritance")).toHaveTextContent(
+      "Comes back with timelock alerts of its own: under 60 days, recovery only.",
+    );
+    expect(row("Daily")).not.toHaveTextContent(/timelock/);
+  });
+
   /** A wallet the core would refuse, two descriptors of two wallets
       handed over in one backup, is left out of the restore before it is
       asked for, and the reason is on screen; the others restore. */

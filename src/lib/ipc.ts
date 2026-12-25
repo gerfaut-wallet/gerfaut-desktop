@@ -771,6 +771,9 @@ export interface BackupWalletPreview {
       the restore moves it further than it stands, which it does
       whichever wallets are chosen. Null when nothing is said of it. */
   last_receive_index: number | null;
+  /** The timelock alerts of its own it comes back with, the settings of
+      the backup applied or not. Null when it follows the settings. */
+  timelock_alerts?: WalletTimelockAlerts | null;
 }
 
 /** One backend the settings of a backup would put in place. */
@@ -1324,7 +1327,13 @@ export interface CommandError {
     /** A server answered with a proof of a confirmation that does not
         hold, and no other server answered in its place. */
     | "false_proof"
+    /** A node refused a transaction. */
     | "broadcast"
+    /** A transaction handed to a server that gave no verdict on it: it
+        may be on the network. */
+    | "broadcast_unanswered"
+    /** No server took a transaction, and none may have it. */
+    | "broadcast_unsent"
     | "backend_unavailable"
     | "descriptor"
     | "tor"

@@ -324,6 +324,129 @@ describe("describePolicy", () => {
   });
 });
 
+// The Android app reads the same snapshots to the same sentences, in
+// `test/policy_sentence_test.dart`: a case added here is added there.
+describe("describePolicy, a path no count says right", () => {
+  const YEAR = 52_560;
+  const MONTH = 4_320;
+  const HEIGHT = TIP + MONTH;
+  const keys = ["A", "B", "C", "D", "E", "F"].map((letter, index) => ({
+    ...KEYS[0],
+    id: `k${index}`,
+    label: `Key ${letter}`,
+  }));
+  const [a, b, c, d, e, f] = keys.map(({ id }) => key(id));
+  const after: Condition = { kind: "after", lock: { kind: "height", height: HEIGHT } };
+  const secret: Condition = { kind: "preimage", hash: "sha256" };
+  const noCoins = (blocks: number) =>
+    relative(blocks, { kind: "no_coins", blocks, seconds: null });
+  const absolute = (state: Timelock["state"]): Timelock => ({
+    lock: { kind: "absolute", lock: { kind: "height", height: HEIGHT } },
+    required: true,
+    state,
+  });
+  const ahead = absolute({ kind: "locked", until: blocksLeft(MONTH) });
+  const passed = absolute({ kind: "unlocked" });
+  const EMPTY: BranchState = { kind: "no_coins" };
+
+  /** Key A any time, and a second path. */
+  const path = (
+    condition: Condition,
+    timelocks: Timelock[],
+    state: BranchState = EMPTY,
+    role: BranchRole = "recovery",
+  ) =>
+    snapshot({
+      keys,
+      branches: [
+        branch("b0", "primary", "Primary", a, OPEN),
+        branch("b1", role, "Recovery", condition, state, timelocks),
+      ],
+    });
+
+  it("names a key a threshold is not enough without", () => {
+    expect(describePolicy(path(and(b, thresh(2, c, d, e), older(YEAR)), [noCoins(YEAR)]))).toBe(
+      "Key A signs. Key B and (any 2 of Key C, Key D, Key E) can spend once a coin has waited about 1 year.",
+    );
+    expect(describePolicy(path(and(b, thresh(1, c, d), older(YEAR)), [noCoins(YEAR)]))).toBe(
+      "Key A signs. Key B and (Key C or Key D) can spend once a coin has waited about 1 year.",
+    );
+  });
+
+  it("names both of two thresholds", () => {
+    const both = and(thresh(2, b, c, d), thresh(1, e, f), older(YEAR));
+    expect(describePolicy(path(both, [noCoins(YEAR)]))).toBe(
+      "Key A signs. (any 2 of Key B, Key C, Key D) and (Key E or Key F) can spend once a coin has waited about 1 year.",
+    );
+  });
+
+  it("names a threshold further down", () => {
+    const deep = and(thresh(1, b, and(c, thresh(1, d, e))), older(YEAR));
+    expect(describePolicy(path(deep, [noCoins(YEAR)]))).toBe(
+      "Key A signs. Key B or (Key C and (Key D or Key E)) can spend once a coin has waited about 1 year.",
+    );
+  });
+
+  it("spells the everyday path out too", () => {
+    const wallet = snapshot({
+      keys,
+      branches: [
+        branch("b0", "primary", "Primary", and(a, thresh(1, b, c)), OPEN),
+        branch("b1", "primary", "Primary B", d, OPEN),
+      ],
+    });
+    expect(describePolicy(wallet)).toBe("Key A and (Key B or Key C) can spend. Key D signs.");
+  });
+
+  it("dates an absolute lock, and says when it has passed", () => {
+    const condition = and(b, thresh(1, c, d), after);
+    const locked: BranchState = { kind: "locked", until: blocksLeft(MONTH) };
+    expect(describePolicy(path(condition, [ahead], locked))).toBe(
+      "Key A signs. Key B and (Key C or Key D) can spend after block 204\u00a0320, about 30 days from now.",
+    );
+    expect(describePolicy(path(condition, [passed], OPEN))).toBe(
+      "Key A signs. Key B and (Key C or Key D) can spend now that block 204\u00a0320 has passed.",
+    );
+  });
+
+  it("says a choice between two locks as a choice, open or not", () => {
+    const either = and(b, thresh(1, older(YEAR), after));
+    const sentence =
+      "Key A signs. Key B and (a wait of 52\u00a0560 blocks or block 204\u00a0320 or later) can spend.";
+    expect(describePolicy(path(either, [noCoins(YEAR), ahead]))).toBe(sentence);
+    expect(describePolicy(path(either, [noCoins(YEAR), passed], OPEN))).toBe(sentence);
+  });
+
+  it("keeps the lock every coin waits for apart from the choice", () => {
+    const mixed = and(b, thresh(1, older(YEAR), after), older(MONTH));
+    expect(describePolicy(path(mixed, [noCoins(YEAR), ahead, noCoins(MONTH)]))).toBe(
+      "Key A signs. Key B and (a wait of 52\u00a0560 blocks or block 204\u00a0320 or later) can spend once a coin has waited about 30 days.",
+    );
+  });
+
+  it("names who can spend with a secret, and a path with no key", () => {
+    const needed: BranchState = { kind: "needs_preimage" };
+    expect(describePolicy(path(and(b, secret), [], needed, "other"))).toBe(
+      "Key A signs. Key B can spend with the secret behind a sha256 hash.",
+    );
+    expect(describePolicy(path(and(secret, older(YEAR)), [noCoins(YEAR)], needed, "other"))).toBe(
+      "Key A signs. Anyone can spend once a coin has waited about 1 year and with the secret behind a sha256 hash.",
+    );
+  });
+
+  it("measures no wait another lock can cut short", () => {
+    const either = and(b, thresh(1, older(YEAR), after));
+    // Nothing says which of the two a coin will wait for.
+    expect(digestText(policyDigest(path(either, [noCoins(YEAR), ahead])))).toBe("Recovery locked");
+    // A coin 100 blocks old, a month from the height: what is left is
+    // the height's, and no share of the year.
+    const next: BranchState = { kind: "per_coin", unlocked: 0, waiting: 0, locked: 1, next: blocksLeft(MONTH) };
+    const [, counted] = path(either, [noCoins(YEAR), ahead], next).branches;
+    expect(countdown(counted)).toMatchObject({ remaining: blocksLeft(MONTH), progress: null });
+    expect(digestText(policyDigest(path(either, [noCoins(YEAR), ahead], next)))).toBe("Recovery in 30 days");
+  });
+});
+
 describe("conditionOutline", () => {
   it("keeps a flat threshold on one line", () => {
     expect(conditionOutline(thresh(2, key("k0"), key("k1"), key("k2")), KEYS)).toEqual({

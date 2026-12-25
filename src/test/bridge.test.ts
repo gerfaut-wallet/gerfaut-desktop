@@ -622,6 +622,7 @@ const backupWalletPreview = object<ipc.BackupWalletPreview>("BackupWalletPreview
   already_watched: bool,
   refused: nullable(str),
   last_receive_index: nullable(num),
+  timelock_alerts: optional(nullable(walletTimelockAlerts)),
 });
 const backupBackendPreview = object<ipc.BackupBackendPreview>("BackupBackendPreview")({
   network,
@@ -844,6 +845,8 @@ const errorCode: Schema<ErrorCode> = literal(
   "sync",
   "false_proof",
   "broadcast",
+  "broadcast_unanswered",
+  "broadcast_unsent",
   "backend_unavailable",
   "descriptor",
   "tor",

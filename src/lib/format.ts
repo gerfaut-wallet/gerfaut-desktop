@@ -248,17 +248,17 @@ export const MASKED_SPOKEN = "Hidden amount";
 /** What a node answers a transaction with, its figures hidden: a refusal
     quotes the fee it was offered and the one it wants. The reason stays,
     and so do the names that hold a digit, and the figures of a server
-    that never answered: a delay, an HTTP status, an error code. What
-    comes before the node's words is ours, and names the server. */
+    that gave no verdict: a delay, an HTTP status, an error code. What
+    comes before those words is ours, and names the server. */
 export function maskFigures(refusal: string): string {
-  const said = "refused the transaction: ";
+  const said = " the transaction: ";
   const found = refusal.indexOf(said);
   const at = found < 0 ? 0 : found + said.length;
   const words = refusal.slice(at);
   return (
     refusal.slice(0, at) +
     words.replace(
-      /(\bwithin \d+ s(?:econds)?\b|\bHTTP \d{3}\b|\bos error \d+\b)|(^|[^\w.:-])\d+(?:\.\d+)?(?!\w|[.:-]\w)/g,
+      /(\b(?:within|after) \d+ s(?:econds)?\b|\bHTTP \d{3}\b|\bos error \d+\b)|(^|[^\w.:-])\d+(?:\.\d+)?(?!\w|[.:-]\w)/g,
       (_, fault?: string, before?: string) => fault ?? `${before}${MASKED}`,
     )
   );

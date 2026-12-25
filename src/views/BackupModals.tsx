@@ -28,7 +28,7 @@ import { useSyncAll } from "../state/queries";
 import { useUi } from "../state/store";
 import { FieldLabel, Segmented, Toggle } from "./settings/primitives";
 import { sentence } from "../lib/sentence";
-import { alertsSummary } from "../lib/timelocks";
+import { alertsSummary, ownAlertsWords } from "../lib/timelocks";
 
 /** What a restore says when the backup does not open, by the core's
     code. The cipher cannot tell a wrong password from a file altered
@@ -793,6 +793,11 @@ export function BackupRestoreModal({
                     {receiveWords(wallet) && (
                       <span className="tabular font-ui text-xs text-muted">
                         {receiveWords(wallet)}
+                      </span>
+                    )}
+                    {wallet.timelock_alerts && (
+                      <span className="tabular font-ui text-xs text-muted">
+                        {ownAlertsWords(wallet.timelock_alerts)}
                       </span>
                     )}
                   </span>

@@ -134,6 +134,18 @@ describe("maskFigures", () => {
       "node2.example:50002 refused the transaction: Connection refused (os error 111)",
       "node2.example:50002 refused the transaction: Connection refused (os error 111)",
     ],
+    [
+      "node2.example:50002 gave no verdict on the transaction: timed out after 20 s",
+      "node2.example:50002 gave no verdict on the transaction: timed out after 20 s",
+    ],
+    [
+      "node2.example gave no verdict on the transaction: node2.example: timed out after 20 s; node3.example: min relay fee not met, 0 < 11",
+      "node2.example gave no verdict on the transaction: node2.example: timed out after 20 s; node3.example: min relay fee not met, ••••• < •••••",
+    ],
+    [
+      "node2.example:50002 did not take the transaction: HTTP 429: rate limited",
+      "node2.example:50002 did not take the transaction: HTTP 429: rate limited",
+    ],
   ])("hides what %s tells of an amount", (refusal, masked) => {
     expect(maskFigures(refusal)).toBe(masked);
   });

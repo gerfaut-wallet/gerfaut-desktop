@@ -7,7 +7,8 @@
 //! its pending notice. Here a notice about a payment carries a tag
 //! drawn from its [`NoticeId`], and the next notice of that payment
 //! replaces it, as the id does on Linux. A notice about the timelocks of
-//! a wallet carries a tag of that wallet's own, for the same reason.
+//! a wallet carries a tag of that wallet's own, for the same reason, and
+//! another when it goes beside those that press more.
 //!
 //! The tag names the payment without saying which: a keyed hash of the
 //! wallet and the txid, under a key drawn when the process starts.
@@ -54,10 +55,10 @@ impl Tags {
     /// which takes no one's place.
     pub(crate) fn for_notice(&self, notice: &Notice) -> Option<String> {
         match notice.kind {
-            NoticeKind::Timelock => notice
-                .wallet_id
-                .as_ref()
-                .map(|wallet_id| format!("{:016x}", self.key.hash_one(("timelock", wallet_id)))),
+            NoticeKind::Timelock => notice.wallet_id.as_ref().map(|wallet_id| {
+                let place = ("timelock", wallet_id, notice.behind);
+                format!("{:016x}", self.key.hash_one(place))
+            }),
             NoticeKind::Transaction | NoticeKind::Dropped => {
                 notice.id.as_ref().map(|id| self.of(id))
             }
@@ -94,21 +95,20 @@ pub(crate) fn post(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let app_id = app_id(&exe_dir, &app.config().identifier).to_owned();
-    let (title, body) = (notice.title.clone(), notice.body.clone());
+    let notice = notice.clone();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Nothing here can take a toast back: asked before it shows.
-        if app.state::<crate::AppState>().live.withholds(&body) {
+        let (title, body) = (&notice.title, &notice.body);
+        if app.state::<crate::AppState>().live.withholds(body) {
             return;
         }
-        if let Err(error) = show(&app_id, &title, &body, tag.as_deref()) {
+        let posted = show(&app_id, title, body, tag.as_deref()).or_else(|error| {
             eprintln!("gerfaut: the toast was refused ({error}), posting it through the plugin");
-            let _ = app
-                .notification()
-                .builder()
-                .title(&title)
-                .body(&body)
-                .show();
+            app.notification().builder().title(title).body(body).show()
+        });
+        if posted.is_ok() {
+            crate::live::opening_posted(&app, &notice);
         }
     });
     Ok(())
@@ -179,6 +179,8 @@ mod tests {
             kind,
             id,
             wallet_id: wallet_id.map(str::to_owned),
+            opened: Vec::new(),
+            behind: 0,
         };
         let tags = Tags::default();
         let of =
@@ -187,6 +189,12 @@ mod tests {
         assert_eq!(of("w1").as_ref(), Some(&tag));
         assert_ne!(of("w2").as_ref(), Some(&tag));
         assert_eq!(tag.len(), 16);
+        // One that can wait does not take the place of one that presses.
+        let waits = Notice {
+            behind: 1,
+            ..notice(NoticeKind::Timelock, None, Some("w1"))
+        };
+        assert_ne!(tags.for_notice(&waits).unwrap(), tag);
 
         let payment = notice(NoticeKind::Transaction, Some(id("w1", "aa")), Some("w1"));
         assert_eq!(tags.for_notice(&payment), Some(tags.of(&id("w1", "aa"))));

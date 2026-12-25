@@ -4098,6 +4098,59 @@ describe("broadcast page", () => {
     expect(alert).toHaveTextContent("bad-txns-inputs-missingorspent");
   });
 
+  it.each([
+    {
+      name: "says a transaction nobody answered for may have been sent, never refused",
+      error: {
+        kind: "broadcast_unanswered",
+        message:
+          "mempool.space gave no verdict on the transaction: the server closed the connection",
+      },
+      said: [
+        "This transaction may have been sent.",
+        "No server confirmed that it took it. Sync before you pay again.",
+        "Broadcasting this same transaction again is safe.",
+        "the server closed the connection",
+      ],
+    },
+    {
+      name: "says a transaction no server got was not sent",
+      error: {
+        kind: "broadcast_unsent",
+        message: "mempool.space did not take the transaction: host not found",
+      },
+      said: ["This transaction was not sent.", "host not found"],
+    },
+    {
+      name: "says the same when there was no Tor to send it through",
+      error: { kind: "tor", message: "tor: no Tor proxy answers at 127.0.0.1:9050" },
+      said: ["This transaction was not sent.", "no Tor proxy answers"],
+    },
+  ])("$name", async ({ error, said }) => {
+    walletIpc({
+      preview_transaction: () => PREVIEW,
+      broadcast_transaction: () => {
+        throw error;
+      },
+    });
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByText("Bitcoin price");
+    await user.click(sidebar().getByRole("button", { name: "Broadcast" }));
+    await user.type(await screen.findByLabelText("Signed transaction"), "signed");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const main = within(screen.getByRole("main"));
+    await user.click(await main.findByRole("button", { name: "Broadcast" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Broadcast" }),
+    );
+    const alert = await screen.findByRole("alert");
+    for (const words of said) expect(alert).toHaveTextContent(words);
+    expect(alert).not.toHaveTextContent(/refused/);
+    // It can be sent again from where it stands.
+    expect(main.getByRole("button", { name: "Broadcast" })).toBeEnabled();
+  });
+
   it("points a transaction pasted into the wallet import at the broadcast page", async () => {
     walletIpc({
       parse_input: () => {
