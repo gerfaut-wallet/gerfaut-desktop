@@ -484,6 +484,7 @@ const WARNING_ICON: Record<TxWarningKind, LucideIcon> = {
   input_mismatch: EqualNot,
   fee_unknown: CircleHelp,
   dust_output: Coins,
+  burned_output: Flame,
   spends_watched: WalletIcon,
   uncommitted_outputs: Unlink,
 };

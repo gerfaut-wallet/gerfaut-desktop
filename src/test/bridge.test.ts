@@ -694,6 +694,7 @@ const txWarningKind: Schema<ipc.TxWarningKind> = literal(
   "input_mismatch",
   "fee_unknown",
   "dust_output",
+  "burned_output",
   "spends_watched",
   "uncommitted_outputs",
 );
