@@ -612,6 +612,32 @@ describe("restoring a backup", () => {
     await waitFor(() => expect(restored).toBe(PICKED.data));
   });
 
+  it("says a restore failed once the window was closed", async () => {
+    let refuse: (error: unknown) => void = () => {};
+    mockIPC((cmd) => {
+      if (cmd === "pick_backup_file") return PICKED;
+      if (cmd === "preview_backup") return PREVIEW;
+      if (cmd === "import_backup") return new Promise((_, reject) => (refuse = reject));
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const modal = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <BackupRestoreModal open={open} onClose={() => {}} activeNetwork="signet" />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(modal(true));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /open a file/i }));
+    await screen.findByText(/Backup read from/);
+    await user.click(screen.getByRole("button", { name: /open backup/i }));
+    await screen.findByText("Cold storage");
+    await user.click(screen.getByRole("button", { name: /^restore/i }));
+    rerender(modal(false));
+    await act(async () => refuse({ kind: "vault", message: "disk full" }));
+    expect(useUi.getState().toast).toBe("The backup was not restored");
+  });
+
   it("forgets a backup opened once the window was closed", async () => {
     let list: (found: BackupPreview) => void = () => {};
     mockIPC((cmd) => {

@@ -668,6 +668,8 @@ export function BackupRestoreModal({
       if (asked === turn.current) close();
     } catch (error) {
       if (asked === turn.current) setProblem(restoreMessage(error));
+      // Closed meanwhile: said where the success would have been.
+      else showToast("The backup was not restored");
     }
   };
 
