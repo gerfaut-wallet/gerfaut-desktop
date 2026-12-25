@@ -3,6 +3,7 @@ import type { Network } from "../lib/ipc";
 import { maskFigures, truncateMiddle } from "../lib/format";
 import { sendFailureWords } from "../lib/sendFailure";
 import { dismissLostFailure, useBroadcastPage } from "../state/broadcastPage";
+import type { LostFailure } from "../state/broadcastPage";
 import { useUi } from "../state/store";
 import { MaskedWords } from "./Amount";
 import { Button } from "./Button";
@@ -13,10 +14,17 @@ import { Notice } from "./Notice";
     nothing, and it stays until it is answered. In the unlocked shell
     alone, never over the lock screen. */
 export function ShellNotices({ activeNetwork }: { activeNetwork: Network }) {
+  const lost = useBroadcastPage((page) => page.lost);
   return (
     <>
       <MaskUnsavedNotice />
-      <BroadcastFailureNotice activeNetwork={activeNetwork} />
+      {lost.map((failure) => (
+        <BroadcastFailureNotice
+          key={`${failure.network}:${failure.txid}`}
+          lost={failure}
+          activeNetwork={activeNetwork}
+        />
+      ))}
     </>
   );
 }
@@ -51,18 +59,21 @@ function MaskUnsavedNotice() {
 
 /** Says a send that failed once the person had left Broadcast, in the
     words the page would have used. Amber, as there. */
-function BroadcastFailureNotice({ activeNetwork }: { activeNetwork: Network }) {
-  const lost = useBroadcastPage((page) => page.lost);
+function BroadcastFailureNotice({
+  lost,
+  activeNetwork,
+}: {
+  lost: LostFailure;
+  activeNetwork: Network;
+}) {
   // The transaction still waits on the page, to be sent again.
   const held = useBroadcastPage(
-    ({ lost, flow, network }) =>
-      lost !== null &&
+    ({ flow, network }) =>
       network === activeNetwork &&
       flow.phase === "ready" &&
       flow.refusal === lost.error,
   );
   const masked = useUi((state) => state.masked);
-  if (!lost) return null;
   const { headline, advice } = sendFailureWords(lost.error);
   const words = errorMessage(lost.error);
   return (
@@ -72,7 +83,7 @@ function BroadcastFailureNotice({ activeNetwork }: { activeNetwork: Network }) {
       className="mx-6 mt-4 shrink-0 animate-swap"
       action={
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" onClick={dismissLostFailure}>
+          <Button variant="secondary" onClick={() => dismissLostFailure(lost)}>
             Dismiss
           </Button>
           {held && (

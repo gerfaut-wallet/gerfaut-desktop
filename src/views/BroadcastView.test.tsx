@@ -1143,9 +1143,9 @@ describe("BroadcastView, left while a send is in flight", () => {
 
   type Send = Promise<typeof REPORT>;
 
-  function mountShell(send: Send | (() => Send)) {
+  function mountShell(send: Send | (() => Send), read = () => PREVIEW) {
     mockIPC((cmd) => {
-      if (cmd === "preview_transaction") return PREVIEW;
+      if (cmd === "preview_transaction") return read();
       if (cmd === "broadcast_transaction") return typeof send === "function" ? send() : send;
       if (cmd === "recent_broadcasts") return [];
       if (cmd === "transaction_status") return status();
@@ -1220,6 +1220,28 @@ describe("BroadcastView, left while a send is in flight", () => {
     act(() => useLock.setState({ locked: false }));
     expect(screen.getByRole("alert")).toHaveTextContent("The network refused this transaction.");
     expect(screen.getByRole("button", { name: "Open Broadcast" })).toBeEnabled();
+  });
+
+  it("says every failure, not the last one alone", async () => {
+    const sends = [held<typeof REPORT>(), held<typeof REPORT>()];
+    const shown = [PREVIEW, { ...PREVIEW, txid: "ef".repeat(32) }];
+    const waiting = [...sends];
+    const { user, leave } = mountShell(
+      () => waiting.shift()!.promise,
+      () => shown.shift()!,
+    );
+    await sendHeld(user);
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    await sendHeld(user);
+    leave();
+    sends[0].refuse({ kind: "broadcast_unanswered", message: "no answer" });
+    sends[1].refuse(REFUSAL);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const [first, second] = screen.getAllByRole("alert");
+    expect(first).toHaveTextContent("This transaction may have been sent.");
+    expect(second).toHaveTextContent("The network refused this transaction.");
+    await user.click(within(second).getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("may have been sent");
   });
 
   it("stops saying a transaction failed once it went through", async () => {

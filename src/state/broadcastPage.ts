@@ -21,7 +21,7 @@ interface Handed {
 }
 
 /** A send that failed out of sight. */
-interface LostFailure extends Handed {
+export interface LostFailure extends Handed {
   error: unknown;
 }
 
@@ -33,7 +33,8 @@ interface BroadcastPage {
   flow: BroadcastFlow;
   /** The page is on screen. */
   viewing: boolean;
-  lost: LostFailure | null;
+  /** Oldest first, one for each transaction. */
+  lost: LostFailure[];
   /** The transactions a server took since the start. */
   landed: Handed[];
 }
@@ -42,7 +43,7 @@ export const useBroadcastPage = create<BroadcastPage>(() => ({
   network: null,
   flow: FIRST_FLOW,
   viewing: false,
-  lost: null,
+  lost: [],
   landed: [],
 }));
 
@@ -67,7 +68,8 @@ export function viewBroadcast(network: Network) {
   if (page.network !== network) stepPage({ type: "reset", ticket: takeTicket() });
   useBroadcastPage.setState({ network, viewing: true });
   const { flow, lost } = useBroadcastPage.getState();
-  if (lost && flow.phase === "ready" && flow.refusal === lost.error) dismissLostFailure();
+  const said = flow.phase === "ready" && lost.find(({ error }) => error === flow.refusal);
+  if (said) dismissLostFailure(said);
   return () => {
     useBroadcastPage.setState({ viewing: false });
     const { flow } = useBroadcastPage.getState();
@@ -76,7 +78,7 @@ export function viewBroadcast(network: Network) {
     // read the failure it takes away.
     if (flow.phase === "ready" && flow.refusal && useLock.getState().locked) {
       const { txid } = flow.preview;
-      useBroadcastPage.setState({ lost: { network, txid, error: flow.refusal } });
+      lose({ network, txid, error: flow.refusal });
       return;
     }
     stepPage({ type: "reset", ticket: takeTicket() });
@@ -88,7 +90,7 @@ export function viewBroadcast(network: Network) {
 export function sendLanded(ticket: number, entry: RecentBroadcast) {
   stepPage({ type: "sent", ticket, entry });
   useBroadcastPage.setState(({ lost, landed }) => ({
-    lost: lost && same(lost, entry) ? null : lost,
+    lost: lost.filter((failed) => !same(failed, entry)),
     landed: [...landed, entry],
   }));
 }
@@ -101,9 +103,19 @@ export function sendFailed(ticket: number, handed: Handed, error: unknown) {
   stepPage({ type: "sendFailed", ticket, error });
   // Sent a second time meanwhile, it went through.
   if (!waitedFor && landed.some((sent) => same(sent, handed))) return;
-  if (!viewing || !waitedFor) useBroadcastPage.setState({ lost: { ...handed, error } });
+  if (!viewing || !waitedFor) lose({ ...handed, error });
 }
 
-export function dismissLostFailure() {
-  useBroadcastPage.setState({ lost: null });
+/** Every one is said until answered: what became of a payment is not
+    for the next failure to hide. */
+function lose(failure: LostFailure) {
+  useBroadcastPage.setState(({ lost }) => ({
+    lost: [...lost.filter((failed) => !same(failed, failure)), failure],
+  }));
+}
+
+export function dismissLostFailure(failure: LostFailure) {
+  useBroadcastPage.setState(({ lost }) => ({
+    lost: lost.filter((failed) => failed !== failure),
+  }));
 }
