@@ -48,6 +48,9 @@ interface UiState {
   addWalletOpen: boolean;
   sidebarCollapsed: boolean;
   masked: boolean;
+  /** Amounts are hidden and the vault refused to keep them hidden: the
+      next launch would show them (`MaskUnsavedNotice`). */
+  maskUnsaved: boolean;
   theme: ThemePref;
   /** Display unit for every amount. */
   unit: Unit;
@@ -97,6 +100,8 @@ interface UiState {
   setAddWalletOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   toggleMasked: () => void;
+  /** Writes the mask on screen again, after a refusal. */
+  retryMask: () => void;
   setTheme: (theme: ThemePref) => void;
   setUnit: (unit: Unit) => void;
   setFiatEnabled: (enabled: boolean) => void;
@@ -207,11 +212,29 @@ function persist(key: string, value: string) {
 /** Writes a preference shown at once, and lets a refusal go the same
     way: putting it back would undo what was asked — amounts shown again
     under "Hide amounts", which the notifications follow whether it was
-    written or not. The two the Rust side acts on, the alerts, are
-    written by `setNotifyNewTx` and `setNotifyTimelocks`, which say a
-    refusal; the two the price is asked by, by `setPair`. */
+    written or not. The mask itself goes through `saveMask` and the two
+    alerts the Rust side acts on through `setNotifyNewTx` and
+    `setNotifyTimelocks`, which say a refusal; the two the price is asked
+    by go through `setPair`. */
 function persistShared(change: PreferencesChange) {
   void writePreferences(change).catch(() => {});
+}
+
+/** The last mask asked for: only its answer says what the vault holds. */
+let lastMask = 0;
+
+/** Writes the mask shown, and says when the vault refused to hide the
+    amounts: hidden on screen, they would be back at the next launch. A
+    refusal to show them again costs nothing, and is let go. */
+function saveMask(masked: boolean, set: (state: Partial<UiState>) => void) {
+  const turn = (lastMask += 1);
+  const settle = (maskUnsaved: boolean) => {
+    if (turn === lastMask) set({ maskUnsaved });
+  };
+  void writePreferences({ masked }).then(
+    () => settle(false),
+    () => settle(masked),
+  );
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -222,6 +245,7 @@ export const useUi = create<UiState>((set, get) => ({
   addWalletOpen: false,
   sidebarCollapsed: false,
   ...fromPreferences(UNTIL_THE_VAULT_ANSWERS),
+  maskUnsaved: false,
   theme: "light",
   priceRange: "month",
   receiveUnusedOnly: false,
@@ -262,8 +286,9 @@ export const useUi = create<UiState>((set, get) => ({
   toggleMasked: () => {
     const masked = !get().masked;
     set({ masked });
-    persistShared({ masked });
+    saveMask(masked, set);
   },
+  retryMask: () => saveMask(get().masked, set),
   setTheme: (theme) => {
     set({ theme });
     applyTheme(theme);

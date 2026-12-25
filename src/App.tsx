@@ -5,6 +5,7 @@ import { Button } from "./components/Button";
 import { CreditLayer, CreditSlot } from "./components/PriceCredit";
 import { EmptyState } from "./components/EmptyState";
 import { Toast } from "./components/Toast";
+import { ShellNotices } from "./components/ShellNotices";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { Sidebar } from "./shell/Sidebar";
 import { useClipboardEvents } from "./state/clipboard";
@@ -314,6 +315,7 @@ export default function App() {
             {/* In the layout, above the page: it pushes the page down and
                 never covers what the page shows. */}
             <UpdateNotice />
+            <ShellNotices activeNetwork={settings.data.active_network} />
             {/* Positioned, so what a page places absolutely (a visually
                 hidden label) belongs to this scroll box and moves with
                 the page, rather than to the window. */}
