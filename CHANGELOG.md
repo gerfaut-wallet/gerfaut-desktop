@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In the preview of a backup's node settings, a server is marked "without Tor" when its network goes through Tor today and would stop, and "own node" when the backup marks it as yours. A line under the list says what each one changes.
 - In Settings › Network, choosing a public server by name while "Through Tor" is on says "This server is reached without Tor. Only Automatic goes through it."
 - Gerfaut marks an address "Reused" once at least two transactions have paid it, change addresses included. The mark shows on the Receive page, in the UTXOs table, and next to your own addresses in a transaction. The Receive page says how many there are and what it changes: anyone who knows such an address can link its payments together, and your bitcoin is not at risk. "Show them" lists only those. A payment still in the mempool counts, and one that was replaced does not. A wallet with a single address has no mark, only a line with the number of transactions that paid it. Everything is worked out on your device, without any new request to a server.
+- Before a broadcast, Gerfaut warns in red when an OP_RETURN output carries sats, since nobody can ever spend them again.
 
 ### Changed
 
@@ -50,6 +51,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - When a server went silent in the middle of a broadcast, the Broadcast page said that the network had refused the transaction, although it may have been sent. It now says so, and tells you to sync before you pay again. Broadcasting the same transaction again is safe. When no server could be reached, it says that the transaction was not sent.
 - On the Policy page, a timelock set to a date, or counted in time, now opens once a block has passed it. It used to follow the clock of your computer, which can be ahead of the blockchain. Between two syncs, the time left on a timelock counted in blocks goes down too.
 - In Settings › Network, "SOCKS address" refuses an `.onion` address, a Bitcoin address or an extended public key pasted there by mistake. Your system's DNS server used to be asked for that name.
+- When Gerfaut could not write "Hide amounts" to the disk, the amounts were hidden, then came back at the next start without a word. A note now says so on every page, with "Try again".
+- Leaving the Broadcast page while a transaction is being sent no longer loses the answer. The page shows where the send stands when you come back, and a failure is said at the top of any other page.
+- In Settings › Network, the reason why a "SOCKS address" is refused now shows in red right under the field, and goes away as soon as you change the address. It was in gray at the bottom of the card.
+- In a restore, a second file picked while the first one was opening could be restored under the list of the first. The buttons now wait, and an answer that comes after you have closed the window is dropped.
+- Before a wallet's first sync, the Receive page no longer calls an address unused. It says that the address may already have been used, and to sync before you share it.
+- On a very active watched address, switching servers could make an older transaction leave the list when a sync stopped in the middle of a block, because two servers do not always list a block in the same order. "Load older transactions" now reads that block again from its start. The balance was right all along.
+- On mainnet, a wrong block height given by one server could make Gerfaut refuse the others until it was started again. The height is now read again in the block itself.
+- A restore no longer brings back an address that no key can spend from, which adding a wallet already refuses. The preview names it and says why, and the other wallets are restored.
+- After a restore that moves a wallet's receive addresses forward, payments received long ago on those addresses are no longer announced as new.
+- Over Electrum, a large transaction could fail to go out on a slow connection, because all of it had to be sent within 20 seconds. That limit now starts again each time the server takes a part of it.
+- A wallet name no longer keeps invisible characters that change the order in which it is read, nor line breaks.
+- When two wallets hold the same coin and only one of them has seen it spent, "All wallets" no longer counts it.
 
 ### Security
 
