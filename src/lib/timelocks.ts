@@ -60,12 +60,22 @@ export function thresholdWords(threshold: Threshold): string {
 /** The reminders offered, in days, furthest first. */
 const REMINDERS = [90, 30, 14, 7, 3, 1];
 
-/** The reminders to offer under a threshold: the usual ones and any
-    other already set, furthest first. One the threshold does not reach
-    yet would say nothing, so it is not offered. */
-export function remindersOffered(alerts: TimelockAlerts): number[] {
-  const { threshold } = alerts;
-  const days = threshold.unit === "days" ? threshold.value : threshold.value / BLOCKS_A_DAY;
+/** The reminders to offer: the usual ones and any other already set,
+    furthest first. They hold for every wallet, so the furthest threshold
+    in use decides, the settings' or the one a wallet has of its own. One
+    that none of them reaches would say nothing, and is not offered. */
+export function remindersOffered(
+  alerts: TimelockAlerts,
+  wallets: { timelock_alerts?: WalletTimelockAlerts }[] = [],
+): number[] {
+  const own = wallets.flatMap(({ timelock_alerts: rules }) =>
+    rules?.enabled && rules.threshold ? [rules.threshold] : [],
+  );
+  const days = Math.max(
+    ...[alerts.threshold, ...own].map(({ unit, value }) =>
+      unit === "days" ? value : value / BLOCKS_A_DAY,
+    ),
+  );
   return [...new Set([...REMINDERS, ...alerts.reminders])]
     .filter((reminder) => reminder < days)
     .sort((a, b) => b - a);

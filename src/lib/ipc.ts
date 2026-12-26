@@ -1527,6 +1527,10 @@ export const ipc = {
   timelockAlerts: (network: Network) => invoke<TimelockAlert[]>("timelock_alerts", { network }),
   walletsWithTimelocks: (network: Network) =>
     invoke<string[]>("wallets_with_timelocks", { network }),
+  /** Those of them "Recovery only" says nothing of: no path of theirs
+      is the recovery one. */
+  walletsWithoutRecovery: (network: Network) =>
+    invoke<string[]>("wallets_without_recovery", { network }),
   setTimelockSettings: (change: TimelockAlertsChange) =>
     invoke<TimelockAlerts>("set_timelock_settings", { change }),
   setWalletTimelockAlerts: (id: string, alerts: WalletTimelockAlerts) =>

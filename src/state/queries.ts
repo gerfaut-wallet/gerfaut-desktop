@@ -38,9 +38,11 @@ export const keys = {
   wallets: (network?: Network) => ["wallets", network ?? "all"] as const,
   /** Under the wallets of the network: read again whenever they are. */
   totalBalance: (network: Network) => ["wallets", network, "total"] as const,
-  /** The two of the timelocks, under the wallets for the same reason. */
+  /** Those of the timelocks, under the wallets for the same reason. */
   timelockAlerts: (network: Network | "none") => ["wallets", network, "timelock-alerts"] as const,
   walletsWithTimelocks: (network: Network) => ["wallets", network, "with-timelocks"] as const,
+  walletsWithoutRecovery: (network: Network) =>
+    ["wallets", network, "without-recovery"] as const,
   snapshot: (id: string) => ["snapshot", id] as const,
   utxos: (id: string) => ["utxos", id] as const,
   policy: (id: string) => ["policy", id] as const,

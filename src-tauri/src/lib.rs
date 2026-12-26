@@ -655,6 +655,17 @@ async fn wallets_with_timelocks(
     Ok(state.manager.wallets_with_timelocks(network).await)
 }
 
+/// Those of them no path of which is the recovery one: "Recovery only"
+/// says nothing of these.
+#[tauri::command]
+async fn wallets_without_recovery(
+    state: tauri::State<'_, AppState>,
+    network: Network,
+) -> CommandResult<Vec<String>> {
+    state.unlocked()?;
+    Ok(state.manager.wallets_without_recovery(network).await)
+}
+
 /// Changes some of the timelock alerts, and answers them all as stored.
 /// Whether this device notifies is a preference: see
 /// [`set_preferences`].
@@ -1738,6 +1749,7 @@ pub fn run() {
             tor_connect,
             timelock_alerts,
             wallets_with_timelocks,
+            wallets_without_recovery,
             set_timelock_settings,
             set_wallet_timelock_alerts,
             mute_timelock_alert,

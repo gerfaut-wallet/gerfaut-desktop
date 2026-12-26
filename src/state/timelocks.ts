@@ -45,6 +45,15 @@ export function useWalletsWithTimelocks(network: Network) {
   });
 }
 
+/** Those of them with no path named Recovery. */
+export function useWalletsWithoutRecovery(network: Network) {
+  return useQuery({
+    queryKey: keys.walletsWithoutRecovery(network),
+    queryFn: () => ipc.walletsWithoutRecovery(network),
+    networkMode: "always",
+  });
+}
+
 const SETTINGS_WRITE = ["timelock-settings"];
 
 /** Changes some of the timelock alerts. The screen shows the change at

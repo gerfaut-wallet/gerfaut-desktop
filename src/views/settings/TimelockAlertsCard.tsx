@@ -29,6 +29,7 @@ import {
   useSetTimelockSettings,
   useSetWalletTimelockAlerts,
   useWalletsWithTimelocks,
+  useWalletsWithoutRecovery,
 } from "../../state/timelocks";
 import { SaveFailure, SectionCard, Segmented, SettingRow, Toggle } from "./primitives";
 
@@ -70,7 +71,7 @@ export function TimelockAlertsCard({
   /** One of the three does something with the paths; with all of them
       off, which ones count decides nothing. */
   const inUse = notifyTimelocks || alerts.badge || alerts.on_top;
-  const reminders = remindersOffered(alerts);
+  const reminders = remindersOffered(alerts, wallets);
 
   return (
     <SectionCard icon={<Clock size={20} strokeWidth={1.5} />} title="Timelock alerts">
@@ -325,6 +326,7 @@ function PerWallet({
   inUse: boolean;
 }) {
   const withTimelocks = useWalletsWithTimelocks(network);
+  const withoutRecovery = useWalletsWithoutRecovery(network).data;
   const ids = withTimelocks.data;
   const listed = wallets.filter((wallet) => ids?.includes(wallet.id));
   return (
@@ -342,7 +344,13 @@ function PerWallet({
       ) : (
         <ul className="mt-2 flex flex-col divide-y divide-border">
           {listed.map((wallet) => (
-            <WalletRow key={wallet.id} wallet={wallet} alerts={alerts} inUse={inUse} />
+            <WalletRow
+              key={wallet.id}
+              wallet={wallet}
+              alerts={alerts}
+              inUse={inUse}
+              recovers={!withoutRecovery?.includes(wallet.id)}
+            />
           ))}
         </ul>
       )}
@@ -354,10 +362,13 @@ function WalletRow({
   wallet,
   alerts,
   inUse,
+  recovers,
 }: {
   wallet: WalletMeta;
   alerts: TimelockAlerts;
   inUse: boolean;
+  /** One of its paths is named Recovery. */
+  recovers: boolean;
 }) {
   const save = useSetWalletTimelockAlerts();
   // Shown as asked until the vault has answered, then as it holds it.
@@ -427,6 +438,11 @@ function WalletRow({
             />
           </SettingRow>
         </div>
+      )}
+      {inUse && mode !== "off" && paths === "recovery" && !recovers && (
+        <p className="pb-1 pl-[42px] font-ui text-xs text-muted">
+          No path of this wallet is named Recovery, so it gets no alert.
+        </p>
       )}
       <SaveFailure error={save.error} />
     </li>

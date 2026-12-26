@@ -133,6 +133,29 @@ describe("the reminders offered", () => {
   const under = (threshold: TimelockAlerts["threshold"], reminders: number[] = []) =>
     remindersOffered({ ...DEFAULT_TIMELOCK_ALERTS, threshold, reminders });
 
+  it("reach as far as the furthest threshold a wallet uses", () => {
+    const beside = (...own: WalletTimelockAlerts[]) =>
+      remindersOffered(
+        DEFAULT_TIMELOCK_ALERTS,
+        own.map((timelock_alerts) => ({ timelock_alerts })),
+      );
+    expect(beside({ enabled: true, threshold: { unit: "days", value: 120 } })).toEqual([
+      90, 30, 14, 7, 3, 1,
+    ]);
+    expect(beside({ enabled: true, threshold: { unit: "blocks", value: 60 * 144 } })).toEqual([
+      30, 14, 7, 3, 1,
+    ]);
+    // Nearer than the settings', its own changes nothing, and neither
+    // does one of a wallet that is off or follows the settings.
+    for (const own of [
+      { enabled: true, threshold: { unit: "days", value: 5 } },
+      { enabled: false, threshold: { unit: "days", value: 120 } },
+      FOLLOWS_THE_SETTINGS,
+    ] satisfies WalletTimelockAlerts[]) {
+      expect(beside(own)).toEqual([14, 7, 3, 1]);
+    }
+  });
+
   it("are the ones under the threshold, furthest first", () => {
     expect(under({ unit: "days", value: 30 })).toEqual([14, 7, 3, 1]);
     expect(under({ unit: "days", value: 120 })).toEqual([90, 30, 14, 7, 3, 1]);
