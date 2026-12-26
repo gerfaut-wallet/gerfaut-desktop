@@ -150,6 +150,8 @@ const PREVIEW: BackupPreview = {
       already_watched: false,
       refused: null,
       last_receive_index: null,
+      name_taken: false,
+      live_pinned: false,
     },
     {
       index: 1,
@@ -159,6 +161,8 @@ const PREVIEW: BackupPreview = {
       already_watched: true,
       refused: null,
       last_receive_index: null,
+      name_taken: false,
+      live_pinned: false,
     },
   ],
   backends: [{ network: "signet", backend: "mempool.space", cleartext: false, own_node: false, leaves_tor: false }],
@@ -1016,6 +1020,8 @@ describe("restoring a backup", () => {
                 },
               },
               { ...PREVIEW.wallets[0], index: 2, name: "Daily", timelock_alerts: null },
+              { ...PREVIEW.wallets[0], index: 3, name: "Travel", name_taken: true },
+              { ...PREVIEW.wallets[0], index: 4, name: "Shop", live_pinned: true },
             ],
           };
         default:
@@ -1031,6 +1037,9 @@ describe("restoring a backup", () => {
 
     const row = (name: string) => screen.getByText(name).closest("li")!;
     await screen.findByText("Cold storage");
+    expect(row("Travel")).toHaveTextContent("You already watch a wallet with this name.");
+    expect(row("Shop")).toHaveTextContent('Comes back with "Always watch live first" on.');
+    expect(row("Daily")).not.toHaveTextContent(/Comes back|already watch/);
     expect(row("Cold storage")).toHaveTextContent("Comes back with its timelock alerts off.");
     expect(row("Inheritance")).toHaveTextContent(
       "Comes back with timelock alerts of its own: under 60 days, recovery only.",

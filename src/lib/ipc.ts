@@ -774,6 +774,10 @@ export interface BackupWalletPreview {
   /** The timelock alerts of its own it comes back with, the settings of
       the backup applied or not. Null when it follows the settings. */
   timelock_alerts?: WalletTimelockAlerts | null;
+  /** A wallet already watched on the same network bears this name. */
+  name_taken: boolean;
+  /** It comes back among the wallets live watch follows first. */
+  live_pinned: boolean;
 }
 
 /** One backend the settings of a backup would put in place. */
