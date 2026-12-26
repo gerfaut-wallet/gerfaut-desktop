@@ -217,3 +217,4 @@ jobs:
           persist-credentials: false
       - run: .github/pinned-actions.sh
       - run: .github/pinned-actions.test.sh
+      - run: reproducible/build.test.sh

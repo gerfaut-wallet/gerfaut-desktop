@@ -23,7 +23,8 @@ usage() {
 
 Options:
   --core DIR      gerfaut-core checkout (default: ../gerfaut-core)
-  --out DIR       output directory (default: reproducible/out/<target>)
+  --out DIR       output directory, new or empty
+                  (default: reproducible/out/<target>)
   --ref REF       commit to build (default: HEAD)
   --image NAME    image to build and run (default: gerfaut-desktop-rb:<target>)
   --skip-image    reuse the image already built
@@ -115,6 +116,8 @@ fi
 # builds, and only the files the commit being built names are accepted.
 # They are mounted read-only into the container that builds, never into
 # the one that has the network.
+# Expanded with ${...+...} below: before bash 4.4, the one macOS ships
+# included, an empty array counts as unset under `set -u`.
 sdk_mount=()
 if [ "$target" = macos ]; then
     [ -n "$macos_sdk" ] || { echo "the macOS build needs the Apple SDK: --macos-sdk DIR" >&2; exit 2; }
@@ -149,6 +152,22 @@ fi
 epoch="$(git -C "$repo" log -1 --format=%ct "$commit")"
 [ -z "$(git -C "$repo" status --porcelain)" ] || \
     echo "warning: uncommitted changes are not part of the build ($ref is)" >&2
+
+# Whatever a directory already holds is not this script's to remove, so a
+# build only goes into an empty one.
+require_empty() {
+    local held
+    held="$(ls -A -- "$1")"
+    [ -z "$held" ] || {
+        echo "the output directory is not empty: $1" >&2
+        echo "empty it yourself, or name another one with --out" >&2
+        exit 1
+    }
+}
+# Absolute, because the engine takes a bare name after -v for a volume.
+mkdir -p -- "$out"
+out="$(CDPATH='' cd -- "$out" && pwd)"
+require_empty "$out"
 
 if [ "$with_image" -eq 1 ]; then
     echo "==> building $image"
@@ -190,8 +209,6 @@ fi
 # shellcheck disable=SC2086
 run_build() {
     local dest="$1"
-    rm -rf "$dest"
-    mkdir -p "$dest"
     echo "--> fetch (network, every download checked against a committed hash)"
     engine run --rm \
         -e SOURCE_DATE_EPOCH="$epoch" \
@@ -200,6 +217,9 @@ run_build() {
         -v "$(hostpath "$stage"):/src:ro" \
         ${GERFAUT_RUN_ARGS:-} \
         "$image" fetch "$target"
+    # Again: the image and the downloads take long enough for a file to
+    # land there, and SHA256SUMS lists all the build finds.
+    require_empty "$dest"
     echo "--> build (no network)"
     engine run --rm --network none \
         -e SOURCE_DATE_EPOCH="$epoch" \
@@ -210,13 +230,12 @@ run_build() {
         -v "$cache:/cache:ro" \
         -v "$(hostpath "$stage"):/src:ro" \
         -v "$(hostpath "$dest"):/out" \
-        "${sdk_mount[@]}" \
+        ${sdk_mount[@]+"${sdk_mount[@]}"} \
         ${GERFAUT_RUN_ARGS:-} \
         "$image" build "$target"
 }
 
 echo "==> gerfaut-desktop $commit, gerfaut-core $core_rev"
-mkdir -p "$out"
 run_build "$out"
 echo
 echo "==> artefacts in $out"
