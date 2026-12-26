@@ -297,7 +297,7 @@ export function BroadcastView({ network }: { network: Network }) {
                 just sent is exactly when one wants to re-read what it
                 does. The two platforms differ in the facts they can
                 offer, never in the layout. */}
-            {read && <PreviewCard preview={read} network={network} />}
+            {read && <PreviewCard preview={read} network={network} sent />}
             <div>
               <Button variant="primary" onClick={startOver} icon={Radio}>
                 Broadcast another transaction
@@ -547,7 +547,16 @@ function previewOutputBranches(outputs: TxOutputPreview[]): TxBranch[] {
   );
 }
 
-function PreviewCard({ preview, network }: { preview: TxPreview; network: Network }) {
+function PreviewCard({
+  preview,
+  network,
+  sent = false,
+}: {
+  preview: TxPreview;
+  network: Network;
+  /** It went out: the status card above says where it stands. */
+  sent?: boolean;
+}) {
   const { masked, unit } = useUi();
   const amount = (sats: number | null) =>
     sats === null ? "n/a" : masked ? MASKED : formatAmount(sats, unit);
@@ -575,8 +584,9 @@ function PreviewCard({ preview, network }: { preview: TxPreview; network: Networ
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone="neutral">{preview.source === "psbt" ? "PSBT" : "Raw transaction"}</Pill>
-          {/* Where it stands is the core's word, read as it comes. */}
-          {preview.readiness === "ready" ? (
+          {/* Where it stands is the core's word, read as it comes, and
+              true until it is sent. */}
+          {sent ? null : preview.readiness === "ready" ? (
             <Pill tone="confirmed" icon={<Check size={12} strokeWidth={2} aria-hidden />}>
               Ready to broadcast
             </Pill>

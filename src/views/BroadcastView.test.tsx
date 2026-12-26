@@ -691,6 +691,8 @@ describe("BroadcastView", () => {
     expect(screen.getByRole("region", { name: "Inputs" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Technical" })).toBeInTheDocument();
     expect(sent.compareDocumentPosition(diagram) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // It went out: only the status says where it stands.
+    expect(screen.queryByText("Ready to broadcast")).not.toBeInTheDocument();
   });
 
   it("paints a transaction the backend has not seen amber, not red", async () => {
