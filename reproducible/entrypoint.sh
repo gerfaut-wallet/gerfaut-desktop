@@ -45,7 +45,6 @@ case "$phase" in
         ;;
     build)
         log "$target, version $(app_version), SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH"
-        find "$OUT" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
         mkdir -p "$OUT/build-info"
         cp /etc/gerfaut-image-packages "$OUT/build-info/image-packages"
         write_sources
