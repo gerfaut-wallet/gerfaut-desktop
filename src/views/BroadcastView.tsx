@@ -756,9 +756,10 @@ function IoList({
             key={index}
             className={clsx(
               "flex items-center gap-3 px-4 py-2.5",
-              // In a narrow column the amount goes under a whole address,
-              // which would otherwise pile up two groups a line.
-              payee && "flex-wrap",
+              // In a narrow column the amount goes under the address: a
+              // whole one would pile up two groups a line, and a cut one
+              // would push its copy icon out of the chip.
+              io.address && "flex-wrap",
               mine && "bg-primary/[0.06]",
               input && !input.signed && "shadow-[inset_2px_0_0_var(--color-alert)]",
             )}
@@ -777,7 +778,7 @@ function IoList({
               {role.icon}
             </span>
             <span className="sr-only">{role.title}:</span>
-            <span className={clsx("flex flex-1 flex-col gap-0.5", payee ? "min-w-56" : "min-w-0")}>
+            <span className={clsx("flex flex-1 flex-col gap-0.5", io.address ? "min-w-56" : "min-w-0")}>
               {output?.op_return ? (
                 <>
                   <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
