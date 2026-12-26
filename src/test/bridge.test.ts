@@ -496,6 +496,7 @@ const timelockAlert = object<ipc.TimelockAlert>("TimelockAlert")({
   on_top: bool,
   muted: optional(nullable(mutedUntil)),
   as_of: num,
+  stale: bool,
 });
 
 // --- prices and preferences ------------------------------------------------

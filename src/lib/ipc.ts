@@ -567,6 +567,9 @@ export interface TimelockAlert {
   muted?: MutedUntil | null;
   /** The last sync, unix seconds: what the alert was read from. */
   as_of: number;
+  /** That sync is days old: the time left stopped running down since,
+      so the date goes beside it. */
+  stale: boolean;
 }
 
 /** A transaction a sync brought in for the first time. */

@@ -1,6 +1,6 @@
 import { Clock, LockOpen } from "lucide-react";
 import type { TimelockAlert } from "../lib/ipc";
-import { alertWords, markWords } from "../lib/timelocks";
+import { alertWords, markWords, staleWords, standingWords } from "../lib/timelocks";
 import { Pill } from "./StatusPill";
 
 /** The glyph of an alert: the clock of the Policy's deadlines while a
@@ -24,24 +24,26 @@ export function TimelockGlyph({ alert, size }: { alert: TimelockAlert; size: num
 /** A near timelock under a wallet's balance, in a list: the glyph and
     the sentence, which path and when, with no ground of its own. Amber
     when open too: the Policy page states that a path is open, a list
-    asks to go and see. */
+    asks to go and see. The date of an old sync stands on its own line. */
 export function TimelockMark({ alert }: { alert: TimelockAlert }) {
-  const words = alertWords(alert);
   return (
     <span
-      title={words}
+      title={alertWords(alert)}
       data-timelock-mark={alert.standing.kind}
       className="tabular flex min-w-0 items-center gap-1 text-[11px] leading-4 text-pending"
     >
       <TimelockGlyph alert={alert} size={12} />
-      <span className="truncate">{words}</span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate">{standingWords(alert)}</span>
+        {alert.stale && <span className="truncate">{staleWords(alert)}</span>}
+      </span>
     </span>
   );
 }
 
 /** The same as a pill, beside the name in Settings › Wallets, where the
     line is short: the time left, and the whole sentence for the pointer
-    and a screen reader. */
+    and a screen reader. The line under it gives the date of an old sync. */
 export function TimelockPill({ alert }: { alert: TimelockAlert }) {
   const words = alertWords(alert);
   return (

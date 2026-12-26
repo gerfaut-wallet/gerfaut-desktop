@@ -2,7 +2,7 @@
 // decides what is near and what is said of it; this is how the list, the
 // Policy page and the settings phrase it.
 
-import { counted, timeLeftWords } from "./format";
+import { counted, formatDate, timeLeftWords } from "./format";
 import type {
   MutedUntil,
   Settings,
@@ -79,19 +79,31 @@ export function markWords(alert: TimelockAlert): string {
   return words.startsWith("under") ? "Under a minute" : `≈ ${words}`;
 }
 
-/** The mark in full, in the words of the notification: "Recovery opens
-    in about 12 days", "Recovery is open". */
-export function alertWords(alert: TimelockAlert): string {
+/** The same without the date, for a line that gives it below. */
+export function standingWords(alert: TimelockAlert): string {
   if (alert.standing.kind === "open") return `${alert.path} is open`;
   const words = timeLeftWords(alert.standing.until.remaining_seconds ?? 0);
   return `${alert.path} opens in ${words.startsWith("under") ? words : `about ${words}`}`;
+}
+
+/** The day of the sync it was read from, once that is long enough ago to
+    matter. */
+export function staleWords(alert: TimelockAlert): string | null {
+  return alert.stale ? `last synced ${formatDate(alert.as_of)}` : null;
+}
+
+/** The mark in full, in the words of the notification: "Recovery opens
+    in about 12 days", "Recovery is open". From an old sync, with its
+    date: "Recovery is open, last synced Dec 22, 2026". */
+export function alertWords(alert: TimelockAlert): string {
+  return [standingWords(alert), staleWords(alert)].filter(Boolean).join(", ");
 }
 
 /** The note of the Policy page: the same, and how many coins it is true
     of when that is not all of them. */
 export function noteWords(alert: TimelockAlert): string {
   const of = alert.coins < alert.of ? ` for ${alert.coins} of ${counted(alert.of, "coin")}` : "";
-  return `${alertWords(alert)}${of}.`;
+  return `${[`${standingWords(alert)}${of}`, staleWords(alert)].filter(Boolean).join(", ")}.`;
 }
 
 /** What brings a muted alert back. */

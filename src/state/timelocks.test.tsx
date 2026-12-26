@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatDate } from "../lib/format";
 import type { MutedUntil, PolicySnapshot, TimelockAlert, WalletMeta } from "../lib/ipc";
 import { Sidebar } from "../shell/Sidebar";
 import { coreCase } from "../test/core";
@@ -159,6 +160,24 @@ describe("the switcher", () => {
     expect(line("other")).toHaveTextContent(/^BravoRecovery opens in about 12 days$/);
   });
 
+  it("gives the date of an old sync on a line of its own", async () => {
+    mockCore([alertOf("a", CLOSING, { stale: true }), alertOf("b", OPEN, { stale: true })]);
+    renderIn(<Rail />);
+    const button = await switcher();
+    const synced = `last synced ${formatDate(CLOSING.as_of)}`;
+    await waitFor(() =>
+      expect(button).toHaveAccessibleDescription(
+        `Recovery opens in about 12 days, ${synced}. Another wallet has a timelock alert`,
+      ),
+    );
+    // Whole, where the sentence beside it would be cut.
+    const line = button.querySelector<HTMLElement>('[data-timelock-line="own"]')!;
+    expect(within(line).getByText(synced)).toBeInTheDocument();
+    await userEvent.setup().click(button);
+    const open = screen.getByRole("menuitemradio", { name: /Bravo.*Recovery is open/ });
+    expect(within(open).getByText(`last synced ${formatDate(OPEN.as_of)}`)).toBeInTheDocument();
+  });
+
   it("does not count the active wallet as another one", async () => {
     mockCore([alertOf("a")]);
     renderIn(<Rail />);
@@ -225,6 +244,15 @@ describe("Settings › Wallets", () => {
     );
     expect(listed[2]).toContainElement(pill);
     expect(pill.closest("[data-tone]")).toHaveAttribute("data-tone", "pending");
+    expect(listed[2]).not.toHaveTextContent("last synced");
+  });
+
+  it("gives the date of an old sync under the name", async () => {
+    mockCore([alertOf("b", OPEN, { stale: true })]);
+    renderIn(<WalletsSection wallets={WALLETS} gapLimit={20} />);
+    const date = formatDate(OPEN.as_of);
+    const line = await screen.findByText(`Descriptor wallet, last synced ${date}`);
+    expect(screen.getAllByRole("listitem")[1]).toContainElement(line);
   });
 });
 

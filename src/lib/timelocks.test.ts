@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coreCase } from "../test/core";
-import { timeLeftWords } from "./format";
+import { formatDate, timeLeftWords } from "./format";
 import type { MutedUntil, TimelockAlert, TimelockAlerts, WalletTimelockAlerts } from "./ipc";
 import {
   DEFAULT_TIMELOCK_ALERTS,
@@ -20,6 +20,7 @@ import {
 const DAY = 86_400;
 const CLOSING = coreCase<TimelockAlert>("TimelockAlert", "closing");
 const OPEN = coreCase<TimelockAlert>("TimelockAlert", "open");
+const STALE = coreCase<TimelockAlert>("TimelockAlert", "stale");
 
 const closingIn = (seconds: number | null): TimelockAlert => ({
   ...CLOSING,
@@ -72,6 +73,17 @@ describe("an alert in words", () => {
     // True of every coin: there is nothing to count.
     expect(noteWords(OPEN)).toBe("Recovery is open.");
     expect(noteWords({ ...OPEN, of: 2 })).toBe("Recovery is open for 1 of 2 coins.");
+  });
+
+  it("dates one read from an old sync", () => {
+    const day = formatDate(STALE.as_of);
+    expect(alertWords(STALE)).toBe(`Recovery opens in about 12 days, last synced ${day}`);
+    expect(noteWords(STALE)).toBe(
+      `Recovery opens in about 12 days for 1 of 2 coins, last synced ${day}.`,
+    );
+    expect(alertWords({ ...OPEN, stale: true })).toBe(
+      `Recovery is open, last synced ${formatDate(OPEN.as_of)}`,
+    );
   });
 
   it("puts no second estimate on the last minute", () => {
