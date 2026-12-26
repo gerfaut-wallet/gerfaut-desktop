@@ -29,7 +29,7 @@ import { MASKED, NETWORK_LABEL, UNKNOWN, formatAmount, relativeTime } from "../l
 import type { Network, SyncStamp, TimelockAlert, WalletMeta } from "../lib/ipc";
 import { freshnessOf, isFirstSync, leastFresh } from "../lib/syncState";
 import type { Freshness } from "../lib/syncState";
-import { alertWords } from "../lib/timelocks";
+import { alertWords, staleWords, standingWords } from "../lib/timelocks";
 import { walletGlyph } from "../lib/walletIcons";
 import { useNow } from "../state/clock";
 import type { CanvasView } from "../state/store";
@@ -461,7 +461,9 @@ const ANOTHER_ALERT = "Another wallet has a timelock alert";
     phone and of the notification. The most pressing one of another
     wallet stands under that wallet's name, so it is never taken for this
     one's. It belongs to the button that opens the list, where that wallet
-    is; the button's description says it to a screen reader. */
+    is; the button's description says it to a screen reader. Read from an
+    old sync, its date has a line of its own: beside the rest, it would be
+    cut. */
 function AlertLine({
   alert,
   of,
@@ -478,8 +480,7 @@ function AlertLine({
       title={of === undefined ? words : `${of}: ${words}`}
       data-timelock-line={of === undefined ? "own" : "other"}
       className={clsx(
-        "flex w-full items-center overflow-hidden border-t border-border/60 pl-[15px] pr-3 text-[11px] leading-4",
-        of === undefined ? "h-7" : "h-11",
+        "flex w-full items-center overflow-hidden border-t border-border/60 py-1.5 pl-[15px] pr-3 text-[11px] leading-4",
         className,
       )}
     >
@@ -488,7 +489,10 @@ function AlertLine({
       </span>
       <span className="ml-[17px] flex min-w-0 flex-1 flex-col text-left">
         {of !== undefined && <span className="truncate text-text">{of}</span>}
-        <span className="tabular truncate text-pending">{words}</span>
+        <span className="tabular truncate text-pending">{standingWords(alert)}</span>
+        {alert.stale && (
+          <span className="tabular truncate text-pending">{staleWords(alert)}</span>
+        )}
       </span>
     </span>
   );

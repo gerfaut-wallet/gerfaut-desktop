@@ -21,6 +21,7 @@ import { errorMessage, plainMessage } from "../../lib/ipc";
 import type { WalletMeta } from "../../lib/ipc";
 import { moveItem } from "../../lib/reorder";
 import { failureOf as syncFailureOf } from "../../lib/syncState";
+import { staleWords } from "../../lib/timelocks";
 import { walletGlyph } from "../../lib/walletIcons";
 import { coverageOf, useLiveStatus } from "../../state/live";
 import {
@@ -285,6 +286,7 @@ export function WalletsSection({
                           </span>
                           <span className="truncate font-ui text-xs text-muted">
                             {single ? "Single address" : "Descriptor wallet"}
+                            {alert?.stale && `, ${staleWords(alert)}`}
                           </span>
                         </span>
                       )}

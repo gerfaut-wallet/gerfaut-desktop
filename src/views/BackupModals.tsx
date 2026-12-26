@@ -814,6 +814,11 @@ export function BackupRestoreModal({
                         {wallet.refused}
                       </span>
                     )}
+                    {wallet.name_taken && (
+                      <span className="font-ui text-xs text-muted">
+                        You already watch a wallet with this name.
+                      </span>
+                    )}
                     {receiveWords(wallet) && (
                       <span className="tabular font-ui text-xs text-muted">
                         {receiveWords(wallet)}
@@ -822,6 +827,11 @@ export function BackupRestoreModal({
                     {wallet.timelock_alerts && (
                       <span className="tabular font-ui text-xs text-muted">
                         {ownAlertsWords(wallet.timelock_alerts)}
+                      </span>
+                    )}
+                    {wallet.live_pinned && (
+                      <span className="font-ui text-xs text-muted">
+                        Comes back with &quot;Always watch live first&quot; on.
                       </span>
                     )}
                   </span>

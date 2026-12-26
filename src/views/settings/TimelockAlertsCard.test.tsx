@@ -33,6 +33,7 @@ interface Vault {
   settings: Settings;
   wallets: WalletMeta[];
   withTimelocks: string[];
+  withoutRecovery: string[];
   refuse: boolean;
   writes: { cmd: string; args: unknown }[];
   reads: string[];
@@ -43,6 +44,7 @@ function openVault(start: Partial<Vault> = {}): Vault {
     settings: SETTINGS,
     wallets: [],
     withTimelocks: [],
+    withoutRecovery: [],
     refuse: false,
     writes: [],
     reads: [],
@@ -60,6 +62,8 @@ function openVault(start: Partial<Vault> = {}): Vault {
         return vault.wallets;
       case "wallets_with_timelocks":
         return vault.withTimelocks;
+      case "wallets_without_recovery":
+        return vault.withoutRecovery;
       case "wallet_policy":
       case "timelock_alerts":
         vault.reads.push(cmd);
@@ -325,6 +329,45 @@ describe("Settings › Notifications, the timelock alerts", () => {
       ]),
     );
     expect(screen.queryByRole("textbox", { name: /for Vault/ })).not.toBeInTheDocument();
+  });
+
+  it("says which wallets have no path named Recovery, while they follow it", async () => {
+    const recovery = { ...timelockAlertsOf(SETTINGS), paths: "recovery", badge: true } as const;
+    openVault({
+      settings: { ...SETTINGS, timelock_alerts: recovery },
+      wallets: [meta("w-1", "Plan"), meta("w-2", "Vault")],
+      withTimelocks: ["w-1", "w-2"],
+      withoutRecovery: ["w-2"],
+    });
+    await renderCard();
+    const user = userEvent.setup();
+    const words = "No path of this wallet is named Recovery, so it gets no alert.";
+    const said = await screen.findByText(words);
+    expect(said.closest("li")).toHaveTextContent("Vault");
+
+    // Turned off, or on every path, there is nothing to say of it.
+    await choose(user, "Timelock alerts of Vault", "Off");
+    await waitFor(() => expect(screen.queryByText(words)).not.toBeInTheDocument());
+    await choose(user, "Timelock alerts of Vault", "Same as above");
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(screen.queryByText(words)).not.toBeInTheDocument());
+  });
+
+  it("offers the reminders of a wallet whose own threshold is further", async () => {
+    openVault({
+      wallets: [
+        {
+          ...meta("w-1", "Plan"),
+          timelock_alerts: { enabled: true, threshold: { unit: "days", value: 60 } },
+        },
+      ],
+      withTimelocks: ["w-1"],
+    });
+    await renderCard();
+    expect(near()).toHaveValue("30");
+    expect(screen.getByRole("checkbox", { name: "30 days" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "90 days" })).not.toBeInTheDocument();
   });
 
   it("puts a wallet's refused choice back, and says why", async () => {

@@ -567,6 +567,9 @@ export interface TimelockAlert {
   muted?: MutedUntil | null;
   /** The last sync, unix seconds: what the alert was read from. */
   as_of: number;
+  /** That sync is days old: the time left stopped running down since,
+      so the date goes beside it. */
+  stale: boolean;
 }
 
 /** A transaction a sync brought in for the first time. */
@@ -774,6 +777,10 @@ export interface BackupWalletPreview {
   /** The timelock alerts of its own it comes back with, the settings of
       the backup applied or not. Null when it follows the settings. */
   timelock_alerts?: WalletTimelockAlerts | null;
+  /** A wallet already watched on the same network bears this name. */
+  name_taken: boolean;
+  /** It comes back among the wallets live watch follows first. */
+  live_pinned: boolean;
 }
 
 /** One backend the settings of a backup would put in place. */
@@ -1520,6 +1527,10 @@ export const ipc = {
   timelockAlerts: (network: Network) => invoke<TimelockAlert[]>("timelock_alerts", { network }),
   walletsWithTimelocks: (network: Network) =>
     invoke<string[]>("wallets_with_timelocks", { network }),
+  /** Those of them "Recovery only" says nothing of: no path of theirs
+      is the recovery one. */
+  walletsWithoutRecovery: (network: Network) =>
+    invoke<string[]>("wallets_without_recovery", { network }),
   setTimelockSettings: (change: TimelockAlertsChange) =>
     invoke<TimelockAlerts>("set_timelock_settings", { change }),
   setWalletTimelockAlerts: (id: string, alerts: WalletTimelockAlerts) =>

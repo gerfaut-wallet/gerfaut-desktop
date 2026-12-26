@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coreCase } from "../test/core";
-import { timeLeftWords } from "./format";
+import { formatDate, timeLeftWords } from "./format";
 import type { MutedUntil, TimelockAlert, TimelockAlerts, WalletTimelockAlerts } from "./ipc";
 import {
   DEFAULT_TIMELOCK_ALERTS,
@@ -20,6 +20,7 @@ import {
 const DAY = 86_400;
 const CLOSING = coreCase<TimelockAlert>("TimelockAlert", "closing");
 const OPEN = coreCase<TimelockAlert>("TimelockAlert", "open");
+const STALE = coreCase<TimelockAlert>("TimelockAlert", "stale");
 
 const closingIn = (seconds: number | null): TimelockAlert => ({
   ...CLOSING,
@@ -74,6 +75,17 @@ describe("an alert in words", () => {
     expect(noteWords({ ...OPEN, of: 2 })).toBe("Recovery is open for 1 of 2 coins.");
   });
 
+  it("dates one read from an old sync", () => {
+    const day = formatDate(STALE.as_of);
+    expect(alertWords(STALE)).toBe(`Recovery opens in about 12 days, last synced ${day}`);
+    expect(noteWords(STALE)).toBe(
+      `Recovery opens in about 12 days for 1 of 2 coins, last synced ${day}.`,
+    );
+    expect(alertWords({ ...OPEN, stale: true })).toBe(
+      `Recovery is open, last synced ${formatDate(OPEN.as_of)}`,
+    );
+  });
+
   it("puts no second estimate on the last minute", () => {
     for (const alert of [closingIn(20), closingIn(null)]) {
       expect(markWords(alert)).toBe("Under a minute");
@@ -120,6 +132,29 @@ describe("the threshold", () => {
 describe("the reminders offered", () => {
   const under = (threshold: TimelockAlerts["threshold"], reminders: number[] = []) =>
     remindersOffered({ ...DEFAULT_TIMELOCK_ALERTS, threshold, reminders });
+
+  it("reach as far as the furthest threshold a wallet uses", () => {
+    const beside = (...own: WalletTimelockAlerts[]) =>
+      remindersOffered(
+        DEFAULT_TIMELOCK_ALERTS,
+        own.map((timelock_alerts) => ({ timelock_alerts })),
+      );
+    expect(beside({ enabled: true, threshold: { unit: "days", value: 120 } })).toEqual([
+      90, 30, 14, 7, 3, 1,
+    ]);
+    expect(beside({ enabled: true, threshold: { unit: "blocks", value: 60 * 144 } })).toEqual([
+      30, 14, 7, 3, 1,
+    ]);
+    // Nearer than the settings', its own changes nothing, and neither
+    // does one of a wallet that is off or follows the settings.
+    for (const own of [
+      { enabled: true, threshold: { unit: "days", value: 5 } },
+      { enabled: false, threshold: { unit: "days", value: 120 } },
+      FOLLOWS_THE_SETTINGS,
+    ] satisfies WalletTimelockAlerts[]) {
+      expect(beside(own)).toEqual([14, 7, 3, 1]);
+    }
+  });
 
   it("are the ones under the threshold, furthest first", () => {
     expect(under({ unit: "days", value: 30 })).toEqual([14, 7, 3, 1]);

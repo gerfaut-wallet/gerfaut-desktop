@@ -496,6 +496,7 @@ const timelockAlert = object<ipc.TimelockAlert>("TimelockAlert")({
   on_top: bool,
   muted: optional(nullable(mutedUntil)),
   as_of: num,
+  stale: bool,
 });
 
 // --- prices and preferences ------------------------------------------------
@@ -623,6 +624,8 @@ const backupWalletPreview = object<ipc.BackupWalletPreview>("BackupWalletPreview
   refused: nullable(str),
   last_receive_index: nullable(num),
   timelock_alerts: optional(nullable(walletTimelockAlerts)),
+  name_taken: bool,
+  live_pinned: bool,
 });
 const backupBackendPreview = object<ipc.BackupBackendPreview>("BackupBackendPreview")({
   network,
