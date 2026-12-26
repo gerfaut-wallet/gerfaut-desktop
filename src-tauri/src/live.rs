@@ -39,7 +39,7 @@ use gerfaut_core::live::notice::{Context, Held, Notice, NoticeKind};
 use gerfaut_core::live::{LiveEvent, LiveEvents};
 use gerfaut_core::wallet::meta::WalletMeta;
 use gerfaut_core::wallet::snapshot::SyncReport;
-use gerfaut_core::watch::{WatchLimitsChoice, WatchStatus};
+use gerfaut_core::watch::{WatchLimitsChoice, WatchState, WatchStatus};
 use gerfaut_core::{ErrorCode, WalletManager};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
@@ -654,16 +654,16 @@ pub(crate) async fn announce_timelocks(app: &tauri::AppHandle) {
 
 /// The wallets to sync now so that their timelocks are said in time:
 /// those of `with_timelocks` last synced over [`TIMELOCKS_STALE`] ago.
-/// None with the switch off, nor while the watch runs, which syncs them
-/// itself. A wallet never synced is left to its import.
+/// None with the switch off, nor while the watch follows them, which
+/// syncs them itself. A wallet never synced is left to its import.
 fn to_resync(
     notifies: bool,
-    watching: bool,
+    watch: WatchState,
     with_timelocks: &[String],
     wallets: &[WalletMeta],
     now: u64,
 ) -> Vec<String> {
-    if !notifies || watching {
+    if !notifies || follows(watch) {
         return Vec::new();
     }
     wallets
@@ -679,11 +679,20 @@ fn to_resync(
         .collect()
 }
 
+/// Whether the watch has a server to follow the wallets on. Turned on
+/// with none, it syncs nothing.
+fn follows(state: WatchState) -> bool {
+    match state {
+        WatchState::Connected | WatchState::Polling => true,
+        WatchState::Off | WatchState::Connecting | WatchState::Reconnecting => false,
+    }
+}
+
 /// [`to_resync`] against the vault and the watch as they are now, on
 /// the network in use.
 async fn stale_timelocks(state: &AppState) -> Vec<String> {
     let notifies = timelocks_enabled(&state.manager).await;
-    let watching = state.live.task.lock().await.is_some();
+    let watch = state.manager.live_status().await.state;
     let network = state.manager.settings().await.active_network;
     let with_timelocks = state.manager.wallets_with_timelocks(network).await;
     let wallets = state.manager.list_wallets(Some(network)).await;
@@ -691,7 +700,7 @@ async fn stale_timelocks(state: &AppState) -> Vec<String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    to_resync(notifies, watching, &with_timelocks, &wallets, now)
+    to_resync(notifies, watch, &with_timelocks, &wallets, now)
 }
 
 /// Syncs the wallets whose timelocks were read too long ago, one after
@@ -1234,7 +1243,8 @@ mod tests {
 
     /// The app syncs by itself what its timelock alerts would otherwise
     /// go quiet on, and nothing else: past twelve hours, wallets with a
-    /// timelock, the switch on and no watch to do it.
+    /// timelock, the switch on and no watch to do it, one that reaches no
+    /// server included.
     #[test]
     fn stale_wallets_with_timelocks_are_synced_when_nothing_else_does() {
         const HOUR: u64 = 3_600;
@@ -1251,12 +1261,21 @@ mod tests {
         let with_timelocks: Vec<String> = ["old", "just", "fresh", "never", "ahead", "older"]
             .map(str::to_owned)
             .to_vec();
-        assert_eq!(
-            to_resync(true, false, &with_timelocks, &wallets, now),
-            ["old", "older"]
-        );
-        assert!(to_resync(false, false, &with_timelocks, &wallets, now).is_empty());
-        assert!(to_resync(true, true, &with_timelocks, &wallets, now).is_empty());
+        for watch in [
+            WatchState::Off,
+            WatchState::Connecting,
+            WatchState::Reconnecting,
+        ] {
+            assert_eq!(
+                to_resync(true, watch, &with_timelocks, &wallets, now),
+                ["old", "older"],
+                "{watch:?}"
+            );
+            assert!(to_resync(false, watch, &with_timelocks, &wallets, now).is_empty());
+        }
+        for watch in [WatchState::Connected, WatchState::Polling] {
+            assert!(to_resync(true, watch, &with_timelocks, &wallets, now).is_empty());
+        }
     }
 
     #[test]
