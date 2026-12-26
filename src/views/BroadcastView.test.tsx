@@ -198,6 +198,36 @@ describe("BroadcastView", () => {
     expect(change).toHaveTextContent("Change back to this wallet:");
   });
 
+  /** The address to compare with the signing device's is the one paid to
+      someone else: nothing of it may be cut. */
+  it("writes every address paid outside the wallets whole, and copies it bare", async () => {
+    const taproot = "tb1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq47zagq";
+    const segwit = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+    const own = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7";
+    const [theirs, change] = PREVIEW.outputs;
+    const user = mount({
+      ...PREVIEW,
+      outputs: [
+        { ...theirs, address: taproot },
+        { ...theirs, index: 1, address: segwit },
+        { ...change, index: 2, address: own },
+      ],
+    });
+    await preview(user);
+
+    const outputs = within(screen.getByRole("region", { name: "Outputs" }));
+    // Read out as one address, seen as groups of four.
+    const chip = outputs.getByRole("button", { name: taproot });
+    expect(outputs.getByRole("button", { name: segwit })).toBeInTheDocument();
+    expect(within(chip).getByText("tb1p")).toBeVisible();
+    expect(within(chip).getByText("0xlx")).toBeVisible();
+    // The wallet's own change is not one to compare: it stays short.
+    expect(outputs.getByRole("button", { name: "tb1qrp33g0q5c5…3q0sl5k7" })).toBeInTheDocument();
+
+    await user.click(chip);
+    expect(await navigator.clipboard.readText()).toBe(taproot);
+  });
+
   it("reads the tone of a caution off the core, never off a local table", async () => {
     const user = mount({
       ...PREVIEW,

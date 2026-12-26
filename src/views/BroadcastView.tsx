@@ -745,6 +745,9 @@ function IoList({
         const mine = io.wallet !== null;
         const input = "signed" in io ? io : null;
         const output = "op_return" in io ? io : null;
+        // Paid to someone else: the address to compare with the signing
+        // device's, so none of it is cut.
+        const payee = output !== null && !mine && output.address !== null;
         // The diagram's glyph for the same row: an output to someone
         // else points away, one back to the wallet points in.
         const role = BRANCH_ROLES[input ? inputRole(input) : outputRole(output!)];
@@ -753,6 +756,10 @@ function IoList({
             key={index}
             className={clsx(
               "flex items-center gap-3 px-4 py-2.5",
+              // In a narrow column the amount goes under the address: a
+              // whole one would pile up two groups a line, and a cut one
+              // would push its copy icon out of the chip.
+              io.address && "flex-wrap",
               mine && "bg-primary/[0.06]",
               input && !input.signed && "shadow-[inset_2px_0_0_var(--color-alert)]",
             )}
@@ -771,7 +778,7 @@ function IoList({
               {role.icon}
             </span>
             <span className="sr-only">{role.title}:</span>
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className={clsx("flex flex-1 flex-col gap-0.5", io.address ? "min-w-56" : "min-w-0")}>
               {output?.op_return ? (
                 <>
                   <span className="font-ui text-[13px] font-medium text-pending">OP_RETURN</span>
@@ -783,7 +790,7 @@ function IoList({
                   </span>
                 </>
               ) : io.address ? (
-                <AddressChip value={io.address} head={14} tail={8} />
+                <AddressChip value={io.address} head={14} tail={8} whole={payee} />
               ) : input ? (
                 <span className="font-data text-[12px] text-muted">
                   {input.txid.slice(0, 10)}…{input.txid.slice(-6)}:{input.vout}
@@ -803,7 +810,7 @@ function IoList({
                 )}
               </span>
             </span>
-            <span className="shrink-0 text-right">
+            <span className="ml-auto shrink-0 text-right">
               <UnitAmount sats={io.value_sats} />
             </span>
           </li>
