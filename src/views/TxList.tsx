@@ -1,6 +1,16 @@
 import { clsx } from "clsx";
 import { ChevronRight } from "lucide-react";
-import { type CSSProperties, Fragment, type KeyboardEvent, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type RefObject,
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import type { TxSummary } from "../lib/ipc";
 import {
   MASKED,
@@ -10,13 +20,14 @@ import {
   formatTimestamp,
   truncateMiddle,
 } from "../lib/format";
-import { useFiatValue } from "../components/Amount";
+import { useFiatValues } from "../components/Amount";
 import { DirectionChip } from "../components/DirectionChip";
 import { DayScale } from "../components/Graduation";
 import { EmptyState } from "../components/EmptyState";
 import { HEADER_CELL, StateCell } from "../components/StateCell";
 import { spokenStatus } from "../components/StatusPill";
-import { ledgerOf } from "../lib/ledger";
+import { type LedgerMonth, ledgerOf } from "../lib/ledger";
+import { useWindowed } from "../lib/windowed";
 import { useUi } from "../state/store";
 
 /** The columns the header and every row share: state, direction, label,
@@ -30,15 +41,70 @@ const COLS_FIAT_NARROW = "88px 32px minmax(0,1fr) 128px 120px 80px 24px";
 const GRID =
   "[grid-template-columns:var(--tx-cols)] @max-[720px]:[grid-template-columns:var(--tx-cols-narrow)]";
 
+/** 43px and the 1px hairline, which the last row goes without. */
+const ROW_HEIGHT = 44;
+const LAST_ROW_HEIGHT = 43;
+/** The band of a month, its hairline inside. */
+const MONTH_HEIGHT = 36;
+
+type Item =
+  | { kind: "month"; key: string; month: LedgerMonth }
+  | { kind: "row"; key: string; tx: TxSummary; place: number; last: boolean };
+
+const keyOf = (item: Item) => item.key;
+const heightOf = (item: Item, rowHeight: number) =>
+  item.kind === "month" ? MONTH_HEIGHT : item.last ? LAST_ROW_HEIGHT : rowHeight;
+
+/** The history as it is laid out: a month is an item over its first row. */
+function layOut(txs: TxSummary[]) {
+  const items: Item[] = [];
+  /** Where each row stands among the items. */
+  const rows: number[] = [];
+  /** The month each item comes under, or -1. */
+  const months: number[] = [];
+  let under = -1;
+  const add = (item: Item) => {
+    if (item.kind === "month") under = items.length;
+    else rows.push(items.length);
+    months.push(under);
+    items.push(item);
+  };
+  ledgerOf(txs).forEach(({ tx, month }, place) => {
+    if (month) add({ kind: "month", key: month.label, month });
+    add({ kind: "row", key: tx.txid, tx, place, last: place === txs.length - 1 });
+  });
+  return { items, rows, months };
+}
+
 /** Transactions are list rows, never cards: they scan vertically. One
     line a transaction, in fixed columns the header and every row share;
     the state opens the row in its own column, so its glyph always falls
-    on the same vertical whatever the amount or the pill's words. */
+    on the same vertical whatever the amount or the pill's words. A
+    long history mounts the rows around the view and no others. */
 export function TxList({ txs }: { txs: TxSummary[] }) {
-  const { selectedTxid, selectTx, fiatEnabled, masked } = useUi();
-  const [focusIndex, setFocusIndex] = useState(0);
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const ledger = useMemo(() => ledgerOf(txs), [txs]);
+  const selectedTxid = useUi((state) => state.selectedTxid);
+  const showFiat = useUi((state) => state.fiatEnabled && !state.masked);
+  const fiatOf = useFiatValues();
+  // The row in the tab order. Named, it stays the one that has the focus
+  // when a transaction arrives above it.
+  const [focused, setFocused] = useState({ txid: "", place: 0 });
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const { items, rows, months } = useMemo(() => layOut(txs), [txs]);
+  const { list, mounted, height } = useWindowed<HTMLUListElement, Item>({
+    items,
+    keyOf,
+    heightOf,
+    rowHeight: ROW_HEIGHT,
+    rowSelector: "[aria-posinset]",
+    landmarks: months,
+  });
+  // The same ones at every render, or every row would be drawn again at
+  // each step of a scroll.
+  const onFocus = useCallback((txid: string, place: number) => setFocused({ txid, place }), []);
+  const onOpen = useCallback((txid: string) => {
+    const { selectedTxid, selectTx } = useUi.getState();
+    selectTx(txid === selectedTxid ? null : txid);
+  }, []);
 
   if (txs.length === 0) {
     return (
@@ -49,19 +115,23 @@ export function TxList({ txs }: { txs: TxSummary[] }) {
     );
   }
 
-  const showFiat = fiatEnabled && !masked;
   const cols = showFiat ? COLS_FIAT : COLS_NO_FIAT;
   const narrowCols = showFiat ? COLS_FIAT_NARROW : COLS_NO_FIAT;
-  const current = Math.min(focusIndex, ledger.length - 1);
+  const last = rows.length - 1;
+  const known = items[rows[focused.place]]?.key === focused.txid;
+  const moved = known || !focused.txid ? -1 : rows.findIndex((i) => items[i].key === focused.txid);
+  const current = moved < 0 ? Math.min(focused.place, last) : moved;
 
   // Roving tabindex: one row in the tab order, the arrows walk the rest.
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const next = Math.max(0, Math.min(ledger.length - 1, current + step));
-    setFocusIndex(next);
-    buttons.current[next]?.focus();
+    const place = Math.max(0, Math.min(last, current + step));
+    const txid = items[rows[place]].key;
+    // Mounted before it takes the focus: Home and End go past the view.
+    flushSync(() => setFocused({ txid, place }));
+    buttons.current.get(txid)?.focus();
   };
 
   return (
@@ -86,57 +156,82 @@ export function TxList({ txs }: { txs: TxSummary[] }) {
         {showFiat && <span className={clsx(HEADER_CELL, "text-right")}>Value</span>}
         <span />
       </div>
-      <ul aria-label="Transactions" className="flex flex-col" onKeyDown={onKeyDown}>
-        {ledger.map(({ tx, month }, i) => (
-          <Fragment key={tx.txid}>
-            {/* It stays under the header while its rows scroll by. For the
-                eye only: every row's name says its own date. */}
-            {month && (
+      <ul
+        ref={list}
+        aria-label="Transactions"
+        className="flex flex-col"
+        style={{ minHeight: height }}
+        onKeyDown={onKeyDown}
+      >
+        {/* The row in the tab order never leaves, nor the two beside it:
+            the focus, and what gives it back, always find it. */}
+        {mounted([rows[current - 1], rows[current], rows[current + 1]]).map((entry) => {
+          if (entry.kind === "gap") {
+            return <li key={`gap ${entry.top}`} aria-hidden="true" style={{ height: entry.size }} />;
+          }
+          const item = items[entry.index];
+          if (item.kind === "month") {
+            return (
+              // It stays under the header while its rows scroll by. For the
+              // eye only: every row's name says its own date.
               <li
+                key={item.key}
                 aria-hidden="true"
                 className="sticky top-8 z-[5] flex h-9 items-center justify-between gap-4 border-b border-border/60 bg-surface px-3 font-ui text-[13px] font-semibold text-text"
               >
-                <span className="truncate">{month.label}</span>
-                <DayScale days={month.days} marks={month.marks} />
+                <span className="truncate">{item.month.label}</span>
+                <DayScale days={item.month.days} marks={item.month.marks} />
               </li>
-            )}
+            );
+          }
+          const { tx, place } = item;
+          return (
             <TxRow
+              key={item.key}
               tx={tx}
+              place={place}
+              count={rows.length}
               showFiat={showFiat}
+              fiat={fiatOf(tx.net_sats)}
               selected={tx.txid === selectedTxid}
-              tabbable={i === current}
-              onFocus={() => setFocusIndex(i)}
-              onOpen={() => selectTx(tx.txid === selectedTxid ? null : tx.txid)}
-              buttonRef={(el) => {
-                buttons.current[i] = el;
-              }}
+              tabbable={place === current}
+              onFocus={onFocus}
+              onOpen={onOpen}
+              buttons={buttons}
             />
-          </Fragment>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function TxRow({
+const TxRow = memo(function TxRow({
   tx,
+  place,
+  count,
   showFiat,
+  fiat,
   selected,
   tabbable,
   onFocus,
   onOpen,
-  buttonRef,
+  buttons,
 }: {
   tx: TxSummary;
+  /** Its place among the rows, mounted or not, and how many they are. */
+  place: number;
+  count: number;
   showFiat: boolean;
+  fiat: string | null;
   selected: boolean;
   tabbable: boolean;
-  onFocus: () => void;
-  onOpen: () => void;
-  buttonRef: (el: HTMLButtonElement | null) => void;
+  onFocus: (txid: string, place: number) => void;
+  onOpen: (txid: string) => void;
+  buttons: RefObject<Map<string, HTMLButtonElement>>;
 }) {
-  const { masked, unit } = useUi();
-  const fiat = useFiatValue(tx.net_sats);
+  const masked = useUi((state) => state.masked);
+  const unit = useUi((state) => state.unit);
   const incoming = tx.net_sats >= 0;
   const pending = tx.status.state === "pending";
   const word = incoming ? "Received" : "Sent";
@@ -153,13 +248,20 @@ function TxRow({
 
   return (
     // 43px and the 1px hairline: rows of 44px.
-    <li className="border-b border-border/60 last:border-b-0">
+    <li
+      aria-posinset={place + 1}
+      aria-setsize={count}
+      className={place === count - 1 ? undefined : "border-b border-border/60"}
+    >
       <button
-        ref={buttonRef}
+        ref={(el) => {
+          if (el) buttons.current.set(tx.txid, el);
+          else buttons.current.delete(tx.txid);
+        }}
         type="button"
         tabIndex={tabbable ? 0 : -1}
-        onFocus={onFocus}
-        onClick={onOpen}
+        onFocus={() => onFocus(tx.txid, place)}
+        onClick={() => onOpen(tx.txid)}
         aria-haspopup="dialog"
         aria-label={name}
         className={clsx(
@@ -215,4 +317,4 @@ function TxRow({
       </button>
     </li>
   );
-}
+});
