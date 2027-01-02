@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   MASKED,
   MASKED_SPOKEN,
@@ -43,11 +43,23 @@ export function MaskedWords({ text }: { text: string }) {
     shows nothing rather than a price a test coin does not have.
     `wanted` as in `useFiatRate`. */
 export function useFiatValue(sats: number, wanted = true): string | null {
-  const { fiatEnabled, fiatCurrency, masked } = useUi();
-  const quote = quoteOf(priceReading(useFiatRate(wanted)), fiatCurrency);
+  return useFiatValues(wanted)(sats);
+}
+
+/** `useFiatValue` for a list, which reads the price once for all its
+    rows: the function is the same one until a value would change. */
+export function useFiatValues(wanted = true): (sats: number) => string | null {
+  const shown = useUi((state) => state.fiatEnabled && !state.masked);
+  const currency = useUi((state) => state.fiatCurrency);
+  const rate = quoteOf(priceReading(useFiatRate(wanted)), currency)?.rate;
   const network = useSettings().data?.active_network;
-  if (!fiatEnabled || masked || quote === null || network === undefined) return null;
-  return formatFiat(sats, quote.rate, fiatCurrency, network);
+  return useCallback(
+    (sats) =>
+      !shown || rate === undefined || network === undefined
+        ? null
+        : formatFiat(sats, rate, currency, network),
+    [shown, rate, currency, network],
+  );
 }
 
 /** The fade of a fiat line that arrives with the price, after the page
