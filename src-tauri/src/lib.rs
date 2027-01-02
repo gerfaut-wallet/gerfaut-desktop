@@ -36,6 +36,7 @@ use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 mod clipboard;
+mod first_show;
 mod links;
 mod live;
 // Compiled on Linux for its tests too, where nothing else calls it.
@@ -1680,6 +1681,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(navigation_guard(pages))
+        .plugin(first_show::with_its_page())
         .manage(clipboard::SensitiveClipboard::default())
         .manage(Arc::new(QrScans::default()))
         .setup(move |app| {
