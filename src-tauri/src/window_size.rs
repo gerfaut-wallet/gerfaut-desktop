@@ -10,6 +10,8 @@
 use tauri::utils::config::WindowConfig;
 use tauri::{PhysicalPosition, WebviewWindow, WebviewWindowBuilder};
 
+use crate::first_show;
+
 /// What the system draws around the page, in logical pixels: the page is
 /// what a window is measured by when it is made. A little more than the
 /// real thing, which changes with the scale and, on Linux, the desktop.
@@ -85,11 +87,13 @@ pub(crate) fn open(app: &tauri::App) -> tauri::Result<()> {
     if let Some((width, height)) = size {
         window = window.inner_size(width, height);
     }
-    let window = window.build()?;
-    // On Linux the desktop places its windows, around its own panels, and
-    // not before the page is there.
-    if !cfg!(target_os = "linux") {
-        bring_inside(&window)?;
+    if cfg!(target_os = "linux") {
+        // The desktop places its windows, around its own panels, and not
+        // before the page is there: see `first_show`.
+        window.visible(false).build()?;
+        first_show::at_the_latest(app.handle());
+    } else {
+        bring_inside(&window.build()?)?;
     }
     Ok(())
 }

@@ -12,6 +12,15 @@ const LINE = 8;
 /** The days whose notch is longer: the eye counts from them. */
 const isLandmark = (day: number) => day === 1 || day % 10 === 0;
 
+/** The notches of the landmarks or of the other days, as one shape and
+    not one each: a scroll draws a month every few rows. */
+function notches(days: number, landmarks: boolean): string {
+  const half = landmarks ? 4 : 2;
+  return Array.from({ length: days }, (_, i) =>
+    isLandmark(i + 1) === landmarks ? `M${i * DAY} ${LINE - half}h1v${2 * half}h-1z` : "",
+  ).join("");
+}
+
 /** The days of a month as the graduations of a ruler, a notch a day.
     A day that received rises over the line, a day that spent drops under
     it, a day that did both does both: where in the month to look, before
@@ -27,17 +36,8 @@ export function DayScale({ days, marks }: { days: number; marks: DayMark[] }) {
       shapeRendering="crispEdges"
       className="shrink-0"
     >
-      {Array.from({ length: days }, (_, i) => (
-        <rect
-          key={i}
-          x={i * DAY}
-          y={LINE - (isLandmark(i + 1) ? 4 : 2)}
-          width={1}
-          height={isLandmark(i + 1) ? 8 : 4}
-          fill="var(--color-muted)"
-          opacity={isLandmark(i + 1) ? 0.6 : 0.4}
-        />
-      ))}
+      <path d={notches(days, false)} fill="var(--color-muted)" opacity={0.4} />
+      <path d={notches(days, true)} fill="var(--color-muted)" opacity={0.6} />
       {marks.map(({ day, received, sent }) => (
         <g key={day}>
           {received && (

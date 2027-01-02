@@ -1,6 +1,6 @@
 import { clsx } from "clsx";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Clock, Copy } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type FocusEvent, type ReactNode } from "react";
 import type { UtxoInfo } from "../lib/ipc";
 import { MASKED, MASKED_SPOKEN, formatAmount, formatBlocks, truncateMiddle } from "../lib/format";
 import {
@@ -11,7 +11,8 @@ import {
   type CoinDelay as Delay,
   type NamedBranch,
 } from "../lib/policy";
-import { useFiatValue } from "../components/Amount";
+import { useWindowed } from "../lib/windowed";
+import { useFiatValues } from "../components/Amount";
 import { EmptyState } from "../components/EmptyState";
 import { ReusedMark } from "../components/ReusedMark";
 import { HEADER_CELL, StateCell } from "../components/StateCell";
@@ -87,6 +88,12 @@ function latestFirst(a: UtxoInfo, b: UtxoInfo): number {
   );
 }
 
+const ROW_HEIGHT = 40;
+/** The header without its hairline, which a scaled screen thins. */
+const HEADER_HEIGHT = 39;
+const keyOf = (utxo: UtxoInfo) => `${utxo.txid}:${utxo.vout}`;
+const heightOf = (_: UtxoInfo, rowHeight: number) => rowHeight;
+
 /** The coins in the order a header asks for, those it cannot tell apart
     left as they came. A coin the branch does not list shows no delay:
     it stays last both ways. */
@@ -97,7 +104,7 @@ function sorted(utxos: UtxoInfo[], { key, dir }: NonNullable<Sort>, timed: Named
     return [...utxos].sort((a, b) => sign * (figure(a) - figure(b)));
   }
   const delays = timed ? coinDelays(timed.branch) : new Map<string, Delay>();
-  const delayOf = (utxo: UtxoInfo) => delays.get(`${utxo.txid}:${utxo.vout}`);
+  const delayOf = (utxo: UtxoInfo) => delays.get(keyOf(utxo));
   return [...utxos].sort((a, b) => {
     const [left, right] = [delayOf(a), delayOf(b)];
     if (left && right) return sign * compareDelays(left, right);
@@ -110,7 +117,8 @@ function sorted(utxos: UtxoInfo[], { key, dir }: NonNullable<Sort>, timed: Named
     on row hover and on focus, Amount, Age and the delay sortable, the
     state first with the same check rule as the transactions. With
     `timed`, the branch the Overview's policy row names, a last column
-    says where each coin stands on it, in that row's words. */
+    says where each coin stands on it, in that row's words. A
+    long table mounts the rows around the view and no others. */
 export function UtxoTable({
   utxos,
   timed = null,
@@ -118,8 +126,41 @@ export function UtxoTable({
   utxos: UtxoInfo[];
   timed?: NamedBranch | null;
 }) {
-  const { fiatEnabled, masked } = useUi();
+  const masked = useUi((state) => state.masked);
+  const showFiat = useUi((state) => state.fiatEnabled && !state.masked);
+  const fiatOf = useFiatValues();
   const [sort, setSort] = useState<Sort>(null);
+  // Hidden amounts do not sort: the order alone would tell the biggest
+  // coin from the smallest. The core's own goes by amount too, so the
+  // latest coin comes first instead, and between coins that wait the
+  // same. A delay whose column has gone sorts nothing either.
+  const unsortable = (masked && sort?.key === "amount") || (!timed && sort?.key === "delay");
+  const order = unsortable ? null : sort;
+  const rows = useMemo(() => {
+    const listed = masked ? [...utxos].sort(latestFirst) : utxos;
+    return order ? sorted(listed, order, timed) : listed;
+  }, [utxos, masked, order, timed]);
+  const { list, mounted, height } = useWindowed<HTMLTableSectionElement, UtxoInfo>({
+    items: rows,
+    order: `${masked} ${order?.key} ${order?.dir}`,
+    keyOf,
+    heightOf,
+    rowHeight: ROW_HEIGHT,
+    rowSelector: "[aria-rowindex]",
+  });
+  // The same object until a column changes its mind, or every row would
+  // be drawn again at each step of a scroll.
+  const hidden = useMemo(
+    () =>
+      hiddenUnder({
+        marked: utxos.some((utxo) => utxo.reused),
+        fiat: showFiat,
+        timed: timed !== null,
+      }),
+    [utxos, showFiat, timed],
+  );
+  // The coin whose button had the focus last.
+  const [focused, setFocused] = useState("");
 
   if (utxos.length === 0) {
     return (
@@ -130,20 +171,6 @@ export function UtxoTable({
     );
   }
 
-  const showFiat = fiatEnabled && !masked;
-  const hidden = hiddenUnder({
-    marked: utxos.some((utxo) => utxo.reused),
-    fiat: showFiat,
-    timed: timed !== null,
-  });
-  // Hidden amounts do not sort: the order alone would tell the biggest
-  // coin from the smallest. The core's own goes by amount too, so the
-  // latest coin comes first instead, and between coins that wait the
-  // same. A delay whose column has gone sorts nothing either.
-  const unsortable = (masked && sort?.key === "amount") || (!timed && sort?.key === "delay");
-  const order = unsortable ? null : sort;
-  const listed = masked ? [...utxos].sort(latestFirst) : utxos;
-  const rows = order ? sorted(listed, order, timed) : listed;
   // None, then the column's first way, then the other, then back to the
   // core's order.
   const cycle = (key: SortKey) =>
@@ -190,14 +217,27 @@ export function UtxoTable({
     );
   };
 
+  const last = rows.length - 1;
+  const held = focused ? rows.findIndex((utxo) => keyOf(utxo) === focused) : -1;
+  const onFocus = (event: FocusEvent) => {
+    const index = event.target.closest("tr")?.getAttribute("aria-rowindex");
+    if (index) setFocused(keyOf(rows[Number(index) - 2]));
+  };
+  // Tab finds its way from every row: the first and the last are where
+  // it comes in, and a row that has the focus keeps its neighbours.
+  const always = held < 0 ? [0, last] : [0, held - 1, held, held + 1, last];
+
   // The widths ride on the header cells, which a fixed table reads:
   // a column hidden by the table's width then takes its width away.
   return (
-    <div className="@container">
-      <table className="w-full table-fixed border-separate border-spacing-0">
+    <div className="@container" style={{ minHeight: height && HEADER_HEIGHT + height }}>
+      <table
+        aria-rowcount={rows.length + 1}
+        className="w-full table-fixed border-separate border-spacing-0"
+      >
         {/* Pinned while long lists scroll under it, on an opaque paint. */}
         <thead className="sticky top-0 z-10">
-          <tr>
+          <tr aria-rowindex={1}>
             <th scope="col" className={clsx(TH, "w-[112px]")}>
               Status
             </th>
@@ -217,37 +257,63 @@ export function UtxoTable({
             {timed && sortHeader("delay", timed.name, "w-[168px]")}
           </tr>
         </thead>
-        <tbody>
-          {rows.map((utxo) => (
-            <UtxoRow
-              key={`${utxo.txid}:${utxo.vout}`}
-              utxo={utxo}
-              showFiat={showFiat}
-              timed={timed}
-              hidden={hidden}
-            />
-          ))}
+        <tbody ref={list} onFocus={onFocus}>
+          {mounted(always).map((entry) =>
+            entry.kind === "gap" ? (
+              <tr key={`gap ${entry.top}`} aria-hidden="true">
+                <td className="p-0" style={{ height: entry.size }} />
+              </tr>
+            ) : (
+              <UtxoRow
+                key={keyOf(rows[entry.index])}
+                utxo={rows[entry.index]}
+                place={entry.index}
+                last={entry.index === last}
+                showFiat={showFiat}
+                fiat={fiatOf(rows[entry.index].value_sats)}
+                timed={timed}
+                hidden={hidden}
+              />
+            ),
+          )}
         </tbody>
       </table>
     </div>
   );
 }
 
-function UtxoRow({
+const UtxoRow = memo(function UtxoRow({
   utxo,
+  place,
+  last,
   showFiat,
+  fiat,
   timed,
   hidden,
 }: {
   utxo: UtxoInfo;
+  /** Its place among the rows, mounted or not. */
+  place: number;
+  last: boolean;
   showFiat: boolean;
+  fiat: string | null;
   timed: NamedBranch | null;
   hidden: ReturnType<typeof hiddenUnder>;
 }) {
-  const { masked, unit } = useUi();
-  const fiat = useFiatValue(utxo.value_sats);
+  const masked = useUi((state) => state.masked);
+  const unit = useUi((state) => state.unit);
   return (
-    <tr className="group/row h-10 transition-colors hover:bg-sunken/60 [&>td]:h-10 [&>td]:py-0 [&>td]:shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--color-border)_60%,transparent)] last:[&>td]:shadow-none">
+    <tr
+      aria-rowindex={place + 2}
+      className={clsx(
+        // Painted on its own: the rows already there are not painted
+        // again when a scroll brings others.
+        "isolate",
+        "group/row h-10 transition-colors hover:bg-sunken/60 [&>td]:h-10 [&>td]:py-0",
+        !last &&
+          "[&>td]:shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--color-border)_60%,transparent)]",
+      )}
+    >
       <td className="px-3">
         <StateCell status={utxo.status} confirmations={utxo.confirmations} />
       </td>
@@ -292,7 +358,7 @@ function UtxoRow({
       )}
     </tr>
   );
-}
+});
 
 /** Where a coin stands on the timed branch: a glyph and the words of
     the Overview's policy row, in the core's tone, so the colour never
@@ -349,7 +415,8 @@ function CopyText({
           size={14}
           strokeWidth={1.5}
           aria-hidden
-          className="shrink-0 opacity-0 group-hover/row:opacity-100 group-focus-visible/copy:opacity-100"
+          // Hidden and not see-through: an icon at no opacity is painted.
+          className="invisible shrink-0 group-hover/row:visible group-focus-visible/copy:visible"
         />
       )}
     </button>
