@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- On Linux under X11, Gerfaut opens about half a second sooner, and its window no longer stays black before the page is there.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
