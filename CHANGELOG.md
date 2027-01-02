@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- In the UTXOs table, the column named after the recovery path now sorts, like Amount and Age. The first click puts the coins nearest to opening first, the ones already unlocked at the top.
+
 ### Changed
 
 - On a wallet with thousands of transactions, the Transactions and UTXOs pages open at once and no longer hold up the app after each sync. Gerfaut now draws only the rows around the ones you see. Nothing else changes: the scroll, the keyboard and the search of the page (Ctrl+F on Windows) still reach every row.

@@ -2,7 +2,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { UtxoInfo } from "../lib/ipc";
+import type { CoinState, UtxoInfo } from "../lib/ipc";
 import { digestBranch, type NamedBranch } from "../lib/policy";
 import { useUi } from "../state/store";
 import { MULTISIG, RECOVERY_PATHS } from "../test/corePolicies";
@@ -161,6 +161,122 @@ describe("UtxoTable", () => {
     expect(header("Age")).toHaveAttribute("aria-sort", "descending");
     expect(header("Amount")).toHaveAttribute("aria-sort", "none");
     expect(order()).toEqual(["1", "0", "2"]);
+  });
+
+  describe("sorted by the recovery delay", () => {
+    const timed = digestBranch(RECOVERY_PATHS)!;
+    const locked = (seconds: number): CoinState => ({
+      kind: "locked",
+      until: {
+        remaining_blocks: seconds / 600,
+        remaining_seconds: seconds,
+        unlocks_at_unix: 1_750_000_000 + seconds,
+      },
+    });
+    const DAY = 86_400;
+    /** The branch with these coins on it, by output number. */
+    const branchOf = (states: Record<number, CoinState>): NamedBranch => ({
+      ...timed,
+      branch: {
+        ...timed.branch,
+        coins: Object.entries(states).map(([vout, state]) => ({
+          outpoint: `${"cd".repeat(32)}:${vout}`,
+          state,
+          tone: "neutral",
+        })),
+      },
+    });
+    const order = () =>
+      screen
+        .getAllByRole("button", { name: "Copy outpoint" })
+        .map((b) => Number(b.getAttribute("title")?.split(":")[1]));
+    const header = () => screen.getByRole("columnheader", { name: "Recovery" });
+    const button = () => screen.getByRole("button", { name: "Recovery" });
+
+    /** The ages say the opposite of the delays, so that one cannot pass
+        for the other. Output 3 is not on the branch: its cell is empty. */
+    it("puts the nearest coin first, then the farthest, an empty cell last both ways", async () => {
+      const user = userEvent.setup();
+      renderTable(
+        [utxo(3, 900), utxo(0, 800), utxo(1, 10), utxo(4, 0), utxo(2, 400)],
+        branchOf({
+          0: locked(20 * DAY),
+          1: { kind: "unlocked" },
+          2: locked(2 * DAY),
+          4: { kind: "waiting" },
+        }),
+      );
+      expect(rowOf(3).querySelector("[data-coin-delay]")).toBeNull();
+      expect(rowOf(4)).toHaveTextContent("After 30 days");
+      expect(header()).toHaveAttribute("aria-sort", "none");
+
+      await user.click(button());
+      expect(header()).toHaveAttribute("aria-sort", "ascending");
+      expect(order()).toEqual([1, 2, 0, 4, 3]);
+      await user.click(button());
+      expect(header()).toHaveAttribute("aria-sort", "descending");
+      expect(order()).toEqual([4, 0, 2, 1, 3]);
+      await user.click(button());
+      expect(header()).toHaveAttribute("aria-sort", "none");
+      expect(order()).toEqual([3, 0, 1, 4, 2]);
+    });
+
+    /** Before the first sync a lock has no figure: "Locked". */
+    it("puts a delay nobody knows after the known ones, before an empty cell", async () => {
+      const user = userEvent.setup();
+      const unknown: CoinState = {
+        kind: "locked",
+        until: { remaining_blocks: null, remaining_seconds: null, unlocks_at_unix: null },
+      };
+      renderTable([utxo(2, 9), utxo(0, 9), utxo(1, 9)], branchOf({ 0: unknown, 1: locked(900 * DAY) }));
+      await user.click(button());
+      expect(order()).toEqual([1, 0, 2]);
+    });
+
+    /** Days after the last sync, the time left of several coins is down
+        to one block: the blocks the chain still had to go decide. */
+    it("tells coins down to the last block apart", async () => {
+      const user = userEvent.setup();
+      const down = (remaining_blocks: number): CoinState => ({
+        kind: "locked",
+        until: { remaining_blocks, remaining_seconds: 600, unlocks_at_unix: 1_750_000_600 },
+      });
+      renderTable([utxo(1, 9), utxo(0, 9)], branchOf({ 0: down(5), 1: down(1_000) }));
+      await user.click(button());
+      expect(order()).toEqual([0, 1]);
+      await user.click(button());
+      expect(order()).toEqual([1, 0]);
+    });
+
+    it("sorts from the keyboard", async () => {
+      const user = userEvent.setup();
+      renderTable([utxo(0, 9), utxo(1, 9)], branchOf({ 0: locked(9 * DAY), 1: locked(DAY) }));
+      button().focus();
+      await user.keyboard("{Enter}");
+      expect(order()).toEqual([1, 0]);
+      await user.keyboard(" ");
+      expect(header()).toHaveAttribute("aria-sort", "descending");
+      expect(order()).toEqual([0, 1]);
+    });
+
+    /** The core sends the biggest coin first: coins that wait the same,
+        or show nothing, must not keep that order once it is hidden. */
+    it("sorts hidden amounts without telling their order", async () => {
+      const user = userEvent.setup();
+      useUi.setState({ masked: true });
+      try {
+        renderTable(
+          [utxo(5, 6), utxo(4, 6), utxo(3, 6), utxo(2, 700), utxo(1, 6), utxo(0, 6)],
+          branchOf({ 5: locked(DAY), 3: locked(DAY), 1: locked(DAY), 2: { kind: "unlocked" } }),
+        );
+        await user.click(button());
+        expect(order()).toEqual([2, 1, 3, 5, 0, 4]);
+        await user.click(button());
+        expect(order()).toEqual([1, 3, 5, 2, 0, 4]);
+      } finally {
+        useUi.setState({ masked: false });
+      }
+    });
   });
 
   /** Each identifier is copied by a button that says what it copies. */

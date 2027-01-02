@@ -14,6 +14,7 @@ import {
 import type {
   BranchRole,
   BranchTone,
+  CoinState,
   Condition,
   LockState,
   PolicyBranch,
@@ -653,6 +654,14 @@ function absoluteAhead(branch: PolicyBranch): boolean {
   );
 }
 
+/** What is left to a coin whose count has not started, in seconds: the
+    whole relative wait, but only when no absolute lock the branch needs
+    still stands. One further off keeps the coin longer, and the core
+    does not say by how much: zero then. */
+function wholeWait(branch: PolicyBranch): number {
+  return absoluteAhead(branch) ? 0 : relativeWait(branch);
+}
+
 /** Where one coin stands on a branch, in the digest's words. */
 export interface CoinWords {
   /** The tail after the branch's name: "in 142 days", "unlocked". */
@@ -681,10 +690,7 @@ export function coinWords(branch: PolicyBranch, outpoint: string): CoinWords | n
         glyph: "clock",
       };
     case "waiting": {
-      // The whole relative wait is what is left only when no absolute
-      // lock the branch needs still stands: one further off keeps the
-      // coin longer, and the core does not say by how much.
-      const wait = absoluteAhead(branch) ? 0 : relativeWait(branch);
+      const wait = wholeWait(branch);
       return {
         text: wait > 0 ? `after ${durationWords(wait)}` : "waiting for a block",
         tone,
@@ -692,6 +698,37 @@ export function coinWords(branch: PolicyBranch, outpoint: string): CoinWords | n
       };
     }
   }
+}
+
+/** How far a coin is from opening: seconds, then blocks past the tip. */
+export type CoinDelay = readonly [seconds: number, blocks: number];
+
+/** How far each coin the branch lists is from opening, by outpoint: the
+    delay `coinWords` puts in words, as figures to sort by. An open coin
+    comes before any that waits, and a wait nobody can tell, "locked" or
+    "waiting for a block", after every one that is known. */
+export function coinDelays(branch: PolicyBranch): Map<string, CoinDelay> {
+  const delay = (state: CoinState): CoinDelay => {
+    switch (state.kind) {
+      case "unlocked":
+        return [-1, 0];
+      case "locked": {
+        const { remaining_seconds: seconds, remaining_blocks: blocks } = state.until;
+        return [seconds ?? (blocks === null ? Infinity : blocks * BLOCK_SECONDS), blocks ?? 0];
+      }
+      case "waiting":
+        return [wholeWait(branch) || Infinity, 0];
+    }
+  };
+  return new Map(branch.coins.map((coin) => [coin.outpoint, delay(coin.state)]));
+}
+
+/** The nearest first, as the core ranks them: long after the last sync,
+    several coins can be down to the one block that is always left, and
+    the blocks past the tip tell them apart. */
+export function compareDelays(a: CoinDelay, b: CoinDelay): number {
+  const part = a[0] === b[0] ? 1 : 0;
+  return a[part] === b[part] ? 0 : a[part] < b[part] ? -1 : 1;
 }
 
 /** "1 key", "2 of 3 keys", "Any of 3 keys": the keys alone. A choice

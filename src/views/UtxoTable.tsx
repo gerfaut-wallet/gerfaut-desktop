@@ -3,7 +3,14 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Check, Clock, Copy } from "lucide-reac
 import { memo, useMemo, useState, type FocusEvent, type ReactNode } from "react";
 import type { UtxoInfo } from "../lib/ipc";
 import { MASKED, MASKED_SPOKEN, formatAmount, formatBlocks, truncateMiddle } from "../lib/format";
-import { capitalize, coinWords, type NamedBranch } from "../lib/policy";
+import {
+  capitalize,
+  coinDelays,
+  coinWords,
+  compareDelays,
+  type CoinDelay as Delay,
+  type NamedBranch,
+} from "../lib/policy";
 import { useWindowed } from "../lib/windowed";
 import { useFiatValues } from "../components/Amount";
 import { EmptyState } from "../components/EmptyState";
@@ -13,11 +20,21 @@ import { TIMELOCK_INK } from "../components/TimelockBadge";
 import { useClipboard } from "../state/clipboard";
 import { useUi } from "../state/store";
 
-type SortKey = "amount" | "age";
-type Sort = { key: SortKey; dir: "ascending" | "descending" } | null;
+type SortKey = "amount" | "age" | "delay";
+type Direction = "ascending" | "descending";
+type Sort = { key: SortKey; dir: Direction } | null;
+
+/** Where a first click starts: the biggest amount, the oldest coin, and
+    the coin nearest to opening, each what the column is read for. */
+const FIRST: Record<SortKey, Direction> = {
+  amount: "descending",
+  age: "descending",
+  delay: "ascending",
+};
 
 /** 39px and the 1px hairline: a header of 40px, the floor of a desktop
-    target, since Amount and Age are buttons that sort the table. */
+    target, since Amount, Age and the delay are buttons that sort the
+    table. */
 const TH = clsx(
   "h-[39px] border-b border-border bg-strip px-3 py-0 text-left align-middle",
   HEADER_CELL,
@@ -77,13 +94,31 @@ const HEADER_HEIGHT = 39;
 const keyOf = (utxo: UtxoInfo) => `${utxo.txid}:${utxo.vout}`;
 const heightOf = (_: UtxoInfo, rowHeight: number) => rowHeight;
 
+/** The coins in the order a header asks for, those it cannot tell apart
+    left as they came. A coin the branch does not list shows no delay:
+    it stays last both ways. */
+function sorted(utxos: UtxoInfo[], { key, dir }: NonNullable<Sort>, timed: NamedBranch | null) {
+  const sign = dir === "ascending" ? 1 : -1;
+  if (key !== "delay") {
+    const figure = (utxo: UtxoInfo) => (key === "amount" ? utxo.value_sats : utxo.confirmations);
+    return [...utxos].sort((a, b) => sign * (figure(a) - figure(b)));
+  }
+  const delays = timed ? coinDelays(timed.branch) : new Map<string, Delay>();
+  const delayOf = (utxo: UtxoInfo) => delays.get(keyOf(utxo));
+  return [...utxos].sort((a, b) => {
+    const [left, right] = [delayOf(a), delayOf(b)];
+    if (left && right) return sign * compareDelays(left, right);
+    return left ? -1 : right ? 1 : 0;
+  });
+}
+
 /** Dense UTXO table at 40px a row: amount and fiat in columns of their
     own on one line, identifiers as bare mono text whose copy icon shows
-    on row hover and on focus, Amount and Age sortable, the state first
-    with the same check rule as the transactions. With `timed`, the
-    branch the Overview's policy row names, a last column says where
-    each coin stands on it, in that row's words. A long table mounts the
-    rows around the view and no others. */
+    on row hover and on focus, Amount, Age and the delay sortable, the
+    state first with the same check rule as the transactions. With
+    `timed`, the branch the Overview's policy row names, a last column
+    says where each coin stands on it, in that row's words. A
+    long table mounts the rows around the view and no others. */
 export function UtxoTable({
   utxos,
   timed = null,
@@ -97,17 +132,14 @@ export function UtxoTable({
   const [sort, setSort] = useState<Sort>(null);
   // Hidden amounts do not sort: the order alone would tell the biggest
   // coin from the smallest. The core's own goes by amount too, so the
-  // latest coin comes first instead.
-  const order = masked && sort?.key === "amount" ? null : sort;
+  // latest coin comes first instead, and between coins that wait the
+  // same. A delay whose column has gone sorts nothing either.
+  const unsortable = (masked && sort?.key === "amount") || (!timed && sort?.key === "delay");
+  const order = unsortable ? null : sort;
   const rows = useMemo(() => {
     const listed = masked ? [...utxos].sort(latestFirst) : utxos;
-    if (!order) return listed;
-    return [...listed].sort((a, b) => {
-      const d =
-        order.key === "amount" ? a.value_sats - b.value_sats : a.confirmations - b.confirmations;
-      return order.dir === "ascending" ? d : -d;
-    });
-  }, [utxos, masked, order]);
+    return order ? sorted(listed, order, timed) : listed;
+  }, [utxos, masked, order, timed]);
   const { list, mounted, height } = useWindowed<HTMLTableSectionElement, UtxoInfo>({
     items: rows,
     order: `${masked} ${order?.key} ${order?.dir}`,
@@ -139,13 +171,14 @@ export function UtxoTable({
     );
   }
 
-  // None, then descending, then ascending, then back to the core's order.
+  // None, then the column's first way, then the other, then back to the
+  // core's order.
   const cycle = (key: SortKey) =>
     setSort((s) =>
       s?.key !== key
-        ? { key, dir: "descending" }
-        : s.dir === "descending"
-          ? { key, dir: "ascending" }
+        ? { key, dir: FIRST[key] }
+        : s.dir === FIRST[key]
+          ? { key, dir: s.dir === "ascending" ? "descending" : "ascending" }
           : null,
     );
 
@@ -157,14 +190,20 @@ export function UtxoTable({
         </th>
       );
     }
+    // The arrow goes on the inner side: the label keeps the edge its
+    // column is set on.
+    const left = key === "delay";
     const dir = order?.key === key ? order.dir : undefined;
     const Arrow = dir === "ascending" ? ArrowUp : dir === "descending" ? ArrowDown : ArrowUpDown;
     return (
-      <th scope="col" aria-sort={dir ?? "none"} className={clsx(TH, width, "text-right")}>
+      <th scope="col" aria-sort={dir ?? "none"} className={clsx(TH, width, !left && "text-right")}>
         <button
           type="button"
           onClick={() => cycle(key)}
-          className="inline-flex h-[39px] cursor-pointer flex-row-reverse items-center gap-1 uppercase hover:text-text focus-visible:outline-offset-[-2px]"
+          className={clsx(
+            "inline-flex h-[39px] cursor-pointer items-center gap-1 uppercase hover:text-text focus-visible:outline-offset-[-2px]",
+            !left && "flex-row-reverse",
+          )}
         >
           {label}
           <Arrow
@@ -215,11 +254,7 @@ export function UtxoTable({
               Outpoint
             </th>
             {sortHeader("age", "Age", clsx("w-[120px]", hidden.age))}
-            {timed && (
-              <th scope="col" className={clsx(TH, "w-[168px]")}>
-                {timed.name}
-              </th>
-            )}
+            {timed && sortHeader("delay", timed.name, "w-[168px]")}
           </tr>
         </thead>
         <tbody ref={list} onFocus={onFocus}>
