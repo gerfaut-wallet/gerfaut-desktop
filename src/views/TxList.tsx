@@ -267,6 +267,9 @@ const TxRow = memo(function TxRow({
         className={clsx(
           // Clear of the header and the month pinned over it.
           "scroll-mt-[68px]",
+          // Painted on its own: the rows already there are not painted
+          // again when a scroll brings others.
+          "isolate",
           "group grid h-[43px] w-full cursor-pointer items-center gap-x-3 px-3 text-left transition-colors focus-visible:outline-offset-[-2px]",
           GRID,
           selected ? "bg-sunken" : "hover:bg-sunken/60",

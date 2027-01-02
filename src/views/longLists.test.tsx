@@ -217,6 +217,17 @@ describe("a long history", () => {
     expect(rows().length).toBeLessThan(60);
   });
 
+  /** On "auto", Chromium lays every mounted row out again, twice, at
+      each step of a scroll. */
+  it("holds the scroll bar of its box as long as it leaves rows out", () => {
+    const txs = history(1_000);
+    const { show } = open(txs);
+    const box = screen.getByTestId("scroll");
+    expect(box.style.overflowY).toBe("scroll");
+    show(txs.slice(0, 50));
+    expect(box.style.overflowY).toBe("auto");
+  });
+
   /** WebView2 opens its search on these keys, over the page as it is.
       WebKit has none, and the list would be drawn whole for nothing. */
   it.each([{ key: "f", ctrlKey: true }, { key: "F3" }])(

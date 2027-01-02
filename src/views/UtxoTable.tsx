@@ -271,6 +271,9 @@ const UtxoRow = memo(function UtxoRow({
     <tr
       aria-rowindex={place + 2}
       className={clsx(
+        // Painted on its own: the rows already there are not painted
+        // again when a scroll brings others.
+        "isolate",
         "group/row h-10 transition-colors hover:bg-sunken/60 [&>td]:h-10 [&>td]:py-0",
         !last &&
           "[&>td]:shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--color-border)_60%,transparent)]",
@@ -377,7 +380,8 @@ function CopyText({
           size={14}
           strokeWidth={1.5}
           aria-hidden
-          className="shrink-0 opacity-0 group-hover/row:opacity-100 group-focus-visible/copy:opacity-100"
+          // Hidden and not see-through: an icon at no opacity is painted.
+          className="invisible shrink-0 group-hover/row:visible group-focus-visible/copy:visible"
         />
       )}
     </button>

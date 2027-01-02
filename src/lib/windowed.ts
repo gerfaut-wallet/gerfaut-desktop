@@ -10,9 +10,9 @@ export const WHOLE_UP_TO = 100;
 /** How far past the view the items are mounted, above and below: what a
     fast scroll crosses before the list is drawn again. */
 const MARGIN = 528;
-/** The view moves by steps of this many pixels, so that the list is
-    drawn again every few rows and not at every pixel. */
-const STEP = 176;
+/** The view moves by steps of this many pixels: drawing the list again
+    costs more than the rows a step brings, so a step is eight of them. */
+const STEP = 352;
 
 export type Mounted =
   | { kind: "item"; index: number }
@@ -141,6 +141,11 @@ export function useWindowed<E extends HTMLElement, T>({
     // Held below instead: the engine can only hold a row still mounted,
     // and both would move the view twice.
     scrolls.style.setProperty("overflow-anchor", "none");
+    // The list is taller than the view, so the scroll bar is there either
+    // way. On "auto", Chromium lays every row out twice at each change,
+    // without the bar and then beside it.
+    const overflow = scrolls.style.overflowY;
+    scrolls.style.overflowY = "scroll";
     // Drawn within the frame that scrolls: one later, it shows a gap.
     const onMove = () => flushSync(() => look(order));
     const onKeyDown = (event: KeyboardEvent) => {
@@ -152,6 +157,7 @@ export function useWindowed<E extends HTMLElement, T>({
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       scrolls.style.removeProperty("overflow-anchor");
+      scrolls.style.overflowY = overflow;
       scrolls.removeEventListener("scroll", onMove);
       window.removeEventListener("resize", onMove);
       window.removeEventListener("keydown", onKeyDown, true);
