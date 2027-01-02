@@ -59,6 +59,10 @@ function scrollBoxOf(element: HTMLElement): HTMLElement | null {
     it grows: Chromium does, WebKit does not. */
 const anchorsScroll = () => globalThis.CSS?.supports?.("overflow-anchor", "auto") ?? false;
 
+/** Whether the webview searches the page on Ctrl+F and F3, and so finds
+    only what is mounted: WebView2 does, WebKit has no search. */
+const searchesPage = () => "webview" in ((globalThis as { chrome?: object }).chrome ?? {});
+
 /** What a list mounts of `items`, an array that is the same one as long
     as the list does not change. The rows share one height: `rowHeight`
     until one is measured, a hairline being thinner than a CSS pixel on
@@ -139,10 +143,9 @@ export function useWindowed<E extends HTMLElement, T>({
     scrolls.style.setProperty("overflow-anchor", "none");
     // Drawn within the frame that scrolls: one later, it shows a gap.
     const onMove = () => flushSync(() => look(order));
-    // The search of a webview only finds what is mounted.
     const onKeyDown = (event: KeyboardEvent) => {
       const find = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f";
-      if (find || event.key === "F3") setWhole(true);
+      if ((find || event.key === "F3") && searchesPage()) setWhole(true);
     };
     scrolls.addEventListener("scroll", onMove, { passive: true });
     window.addEventListener("resize", onMove);

@@ -217,15 +217,20 @@ describe("a long history", () => {
     expect(rows().length).toBeLessThan(60);
   });
 
-  /** WebView2 opens its search on these keys, over the page as it is. */
+  /** WebView2 opens its search on these keys, over the page as it is.
+      WebKit has none, and the list would be drawn whole for nothing. */
   it.each([{ key: "f", ctrlKey: true }, { key: "F3" }])(
-    "mounts every row before the webview searches the page: $key",
+    "mounts every row before a webview that searches the page does: $key",
     (press) => {
+      const hit = () =>
+        act(() => {
+          fireEvent.keyDown(document.body, press);
+        });
       open(history(300));
+      hit();
       expect(rows().length).toBeLessThan(60);
-      act(() => {
-        fireEvent.keyDown(document.body, press);
-      });
+      vi.stubGlobal("chrome", { webview: {} });
+      hit();
       expect(rows()).toHaveLength(300);
     },
   );
