@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- In the UTXOs table, the column named after the recovery path now sorts, like Amount and Age. The first click puts the coins nearest to opening first, the ones already unlocked at the top.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
